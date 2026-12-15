@@ -1,769 +1,769 @@
-<!DOCTYPE html>
-<html lang="vi"><head><script data-bard-client-injected="true">
-  document.addEventListener('input', (event) => {
-    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
-      const clonedDoc = document.cloneNode(true);
-      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      injectedScripts.forEach(el => el.remove());
-      window.parent.postMessage({
-        type: 'inlineEdit',
-        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-      }, '*');
-    }
-  });
-</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const SCROLL_KEYS = new Set([
-    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
-  ]);
-  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    const tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-        tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  // An element absorbs the key only if it both overflows on the axis being
-  // scrolled and is configured to scroll on that axis. The cheap dimension
-  // test runs first because getComputedStyle forces a style recalc, and this
-  // runs on every keypress. Each axis is read from its own longhand: the
-  // 'overflow' shorthand serializes as two values when the axes differ, which
-  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
-  function canScroll(node, horizontal) {
-    const overflows = horizontal ? node.scrollWidth > node.clientWidth
-                                 : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    const style = window.getComputedStyle(node);
-    const overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  // Walks up from the event target so nested scrollers keep their behavior.
-  // <body> is included because pages that pin the root height make it the
-  // scroll container.
-  function hasScrollableAncestor(target, horizontal) {
-    let node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    const scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS.has(event.key)) return;
-    if (event.defaultPrevented) return;
-    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
-    // reserved for shortcuts, so none of them are scroll intent.
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-
-    const target = event.target;
-    if (isTextEntryTarget(target)) return;
-
-    // Anything that can still absorb the scroll gets to keep it.
-    const horizontal = HORIZONTAL_KEYS.has(event.key);
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(target, horizontal)) return;
-
-    event.preventDefault();
-  }, {capture: true, passive: false});
-})();</script><script data-bard-client-injected="true">
-let realOriginalGetUserMedia = null;
-if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-}
-
-(function() {
-  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
-    try {
-      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
-        get: function() {
-          return undefined; // Or throw an error
-        },
-        configurable: false
-      });
-    } catch (error) {
-      console.error("Error defining prototype getter:", error);
-    }
-  }
-})();
-
-(function() {
-  const pendingMediaResolvers = {};
-  let nextMediaPromiseId = 0;
-
-  function requestMediaPermissions(constraints) {
-    const mediaPromiseId = nextMediaPromiseId++;
-    const promise = new Promise((resolve, reject) => {
-      pendingMediaResolvers[mediaPromiseId] = (granted) => {
-        delete pendingMediaResolvers[mediaPromiseId];
-        resolve(granted);
-      };
-    });
-
-    window.parent.postMessage({
-      type: 'requestMediaPermission',
-      constraints: constraints,
-      promiseId: mediaPromiseId,
-    }, '*');
-
-    return promise;
-  }
-
-  let originalGetUserMedia = realOriginalGetUserMedia;
-
-  function interceptGetUserMedia() {
-    if (navigator.mediaDevices) {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-        value: function(constraints) {
-          return requestMediaPermissions(constraints).then((granted) => {
-            if (granted) {
-              if (originalGetUserMedia) {
-                return originalGetUserMedia(constraints);
-              } else {
-                throw new Error("Original getUserMedia not available.");
-              }
-            } else {
-              throw new DOMException('Permission denied', 'NotAllowedError');
-            }
-          });
-        },
-        writable: false,
-        configurable: false
-      });
-    }
-  }
-
-  interceptGetUserMedia();
-
-  const observer = new MutationObserver(function(mutationsList, observer) {
-    for (const mutation of mutationsList) {
-      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
-        interceptGetUserMedia();
-      } else if (mutation.type === 'childList' && mutation.addedNodes) {
-        mutation.addedNodes.forEach(node => {
-          if (node === navigator.mediaDevices) {
-            interceptGetUserMedia();
-          }
-        });
-      }
-    }
-  });
-
-  function interceptSpeechRecognition() {
-    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
-      return;
-    }
-
-    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-    const SpeechRecognitionWrapper = function(...args) {
-      const recognizer = new OriginalSpeechRecognition(...args);
-      const originalStart = recognizer.start.bind(recognizer);
-
-      recognizer.start = function() {
-        requestMediaPermissions({ audio: true }).then(granted => {
-          if (granted) {
-            originalStart();
-          } else {
-            const errorEvent = new SpeechRecognitionErrorEvent('error');
-            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
-            recognizer.dispatchEvent(errorEvent);
-          }
-        });
-      };
-
-      return recognizer;
-    };
-
-    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
-    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
-
-    if (window.SpeechRecognition) {
-      window.SpeechRecognition = SpeechRecognitionWrapper;
-    }
-    if (window.webkitSpeechRecognition) {
-      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
-    }
-  }
-
-  interceptSpeechRecognition();
-
-  window.addEventListener('message', function(event) {
-    if (event.data) {
-      if (event.data.type === 'resolveMediaPermission') {
-        const { promiseId, granted } = event.data;
-        if (pendingMediaResolvers[promiseId]) {
-          pendingMediaResolvers[promiseId](granted);
-        }
-      }
-    }
-  });
-
-})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
-function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
-
- Copyright The Closure Library Authors.
- SPDX-License-Identifier: Apache-2.0
-*/
-function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
-let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
-null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
-G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
-16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
-(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
-(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
-url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
-</script><script data-bard-client-injected="true">((function(modelInformation) {
-  const originalFetch = window.fetch;
-  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
-  let googleLlmBaseApiUrls = [
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
-    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
-  ];
-  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-    );
-  });
-  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
-    googleLlmBaseApiUrls.push(
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
-      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
-    );
-  });
-
-  const pendingFetchResolvers = {};
-  let nextPromiseId = 0;
-
-  function handleStringInput(input, optionsArgument) {
-    const actualUrl = input;
-    const fetchCallArgs = [actualUrl, optionsArgument];
-    const effectiveOptions = optionsArgument || {};
-    const bodyForApiKeyCheck = effectiveOptions.body;
-    const bodyForPostMessage = effectiveOptions.body;
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  function handleRequestInput(input, optionsArgument) {
-    const actualUrl = input.url;
-    const fetchCallArgs = [input, optionsArgument];
-    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (optionsArgument) {
-      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
-      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
-      if ('body' in optionsArgument) {
-        bodyForApiKeyCheck = optionsArgument.body;
-        bodyForPostMessage = optionsArgument.body;
-      } else {
-        bodyForApiKeyCheck = undefined;
-        bodyForPostMessage = input.body;
-      }
-    } else {
-      bodyForApiKeyCheck = undefined;
-      bodyForPostMessage = input.body;
-    }
-    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
-  }
-
-  window.fetch = function(input, optionsArgument) {
-    let actualUrl;
-    let fetchCallArgs;
-    let effectiveOptions = {};
-    let bodyForApiKeyCheck;
-    let bodyForPostMessage;
-
-    if (typeof input === 'string') {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
-    } else if (input instanceof Request) {
-      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
-    } else {
-      return originalFetch.apply(window, [input, optionsArgument]);
-    }
-
-    effectiveOptions.method = effectiveOptions.method || 'GET';
-    if (!effectiveOptions.headers) {
-      effectiveOptions.headers = new Headers();
-    }
-
-
-    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
-      let apiKeyIsNull = true;
-
-      const regex = new RegExp("models/([^:]+)");
-      const modelNameMatch = actualUrl.match(regex);
-      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
-
-
-      try {
-        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
-        const apiKeyParam = urlObject.searchParams.get('key');
-        if (apiKeyParam) {
-          apiKeyIsNull = false;
-        }
-      } catch (e) {
-        // Continue checks even if URL parsing fails
-      }
-
-      if (apiKeyIsNull && effectiveOptions.headers) {
-        const h = new Headers(effectiveOptions.headers);
-        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
-        if (apiKeyHeaderValue) {
-          apiKeyIsNull = false;
-          return originalFetch.apply(window, fetchCallArgs);
-        }
-      }
-
-      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
-        try {
-          const bodyData = JSON.parse(bodyForApiKeyCheck);
-          if (bodyData && bodyData.apiKey) {
-            apiKeyIsNull = false;
-            return originalFetch.apply(window, fetchCallArgs);
-          }
-        } catch (e) {
-          // Ignore JSON parsing errors
-        }
-      }
-
-      if(apiKeyIsNull) {
-        const promiseId = nextPromiseId++;
-        const promise = new Promise((resolve) => {
-          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
-            delete pendingFetchResolvers[promiseId];
-            resolve(resolvedResponse);
-          };
-        });
-
-        let serializedBodyForPostMessage;
-        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
-            serializedBodyForPostMessage = bodyForPostMessage;
-        } else if (bodyForPostMessage instanceof ReadableStream) {
-            serializedBodyForPostMessage = null;
-        } else {
-            try {
-                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
-            } catch (e) {
-                serializedBodyForPostMessage = null;
-            }
-        }
-
-        const messageOptions = {
-            method: effectiveOptions.method,
-            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
-            body: serializedBodyForPostMessage
-        };
-
-        window.parent.postMessage({
-          type: 'requestFetch',
-          url: actualUrl,
-          modelName: modelName,
-          options: messageOptions,
-          promiseId: promiseId,
-        }, '*');
-
-        return promise;
-      }
-      return originalFetch.apply(window, fetchCallArgs);
-    }
-    return originalFetch.apply(window, fetchCallArgs);
-  };
-
-  window.addEventListener('message', function(event) {
-    if (event.data && event.data.type === 'resolveFetch') {
-      const { promiseId, response } = event.data;
-      if (pendingFetchResolvers[promiseId]) {
-        try {
-          const reconstructedResponse = new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: new Headers(response.headers),
-          });
-          pendingFetchResolvers[promiseId](reconstructedResponse);
-        } catch (error) {
-          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
-        }
-      }
-    }
-  });
-
-}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
-  const OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (let cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  function hasOpenOverlay() {
-    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (let i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (e) {
-      // Ignore engines that do not support :popover-open.
-    }
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return (
-      Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0
-    );
-  }
-
-  function shouldIgnoreEscape(event) {
-    return (
-      event.key !== 'Escape' ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      event.isComposing ||
-      event.repeat ||
-      event.keyCode === 229 ||
-      isNonEmptySearchInput(event.target)
-    );
-  }
-
-  let shouldIgnoreCaptureState = false;
-
-  window.addEventListener(
-    'keydown',
-    function(event) {
-      if (event.key === 'Escape') {
-        shouldIgnoreCaptureState =
-          hasOpenOverlay() || isNonEmptySearchInput(event.target);
-      }
-    },
-    {capture: true},
-  );
-
-  window.addEventListener('keydown', function(event) {
-    if (
-      shouldIgnoreEscape(event) ||
-      event.defaultPrevented ||
-      shouldIgnoreCaptureState
-    ) {
-      return;
-    }
-    const wasBlockedOnCapture = shouldIgnoreCaptureState;
-    queueMicrotask(function() {
-      if (event.defaultPrevented || wasBlockedOnCapture) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({'type': 'escapeKey'}, '*');
-      }
-    });
-  });
-})();</script><script data-bard-client-injected="true">(function() {
-  function normalizeSlug(str) {
-    try {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^p{L}p{N}s_-]/gu, '')
-        .replace(/s+/g, '-');
-    } catch (e) {
-      return str
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9s_-]/g, '')
-        .replace(/s+/g, '-');
-    }
-  }
-
-  function findTargetElement(hash) {
-    if (!hash || hash === '#') {
-      return null;
-    }
-    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
-    let decodedId = rawId;
-    try {
-      decodedId = decodeURIComponent(rawId);
-    } catch (e) {
-      // Ignore URI malformed errors.
-    }
-
-    // 1. Direct ID match (raw and decoded).
-    let target = document.getElementById(rawId) || document.getElementById(decodedId);
-    if (target) {
-      return target;
-    }
-
-    // 2. Name attribute match (<a name="...">).
-    try {
-      if (typeof CSS !== 'undefined' && CSS.escape) {
-        target =
-          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
-          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
-      } else {
-        const namedElements = document.getElementsByName(rawId);
-        if (namedElements && namedElements.length > 0) {
-          return namedElements[0];
-        }
-      }
-    } catch (e) {
-      // Ignore querySelector syntax errors.
-    }
-    if (target) {
-      return target;
-    }
-
-    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
-    const targetSlug = normalizeSlug(decodedId);
-    if (targetSlug) {
-      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-        if (normalizeSlug(heading.textContent || '') === targetSlug) {
-          return heading;
-        }
-      }
-    }
-
-    return null;
-  }
-
-  document.addEventListener('click', function(event) {
-    const target = event.target;
-    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
-    if (!anchor) {
-      return;
-    }
-
-    const href = anchor.getAttribute('href');
-    if (
-      !href ||
-      href.trim().toLowerCase().startsWith('javascript:') ||
-      anchor.hasAttribute('download')
-    ) {
-      return;
-    }
-
-    // Check if the link is an in-page hash / anchor link.
-    if (href.startsWith('#')) {
-      event.preventDefault();
-      const targetElement = findTargetElement(href);
-      if (targetElement) {
-        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }
-      return;
-    }
-
-    // Check if the URL has the same origin/pathname but with a hash.
-    try {
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.hash &&
-        url.origin === window.location.origin &&
-        url.pathname === window.location.pathname
-      ) {
-        event.preventDefault();
-        const targetElement = findTargetElement(url.hash);
-        if (targetElement) {
-          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
-        }
-        return;
-      }
-    } catch (e) {
-      // Fall through if URL parsing fails.
-    }
-
-    // For all external or full navigation links, prevent iframe-level navigation
-    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
-    // safely in a new tab/window.
-    if (anchor.target !== '_blank') {
-      event.preventDefault();
-      window.open(anchor.href, '_blank', 'noopener,noreferrer');
-    }
-  }, {capture: true});
-})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
-</script><script data-bard-client-injected="true">(function() {
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
-
-    /**
-   * Normalizes an error event or a promise rejection reason into a structured error object.
-   * @param {*} errorEventOrReason The error object or reason.
-   * @return {object} Structured error data { message, name, stack }.
-   */
-  function getErrorObject(errorEventOrReason) {
-    if (errorEventOrReason instanceof Error) {
-      return {
-        message: errorEventOrReason.message,
-        name: errorEventOrReason.name,
-        stack: errorEventOrReason.stack,
-      };
-    }
-    // Fallback for non-Error objects.
-    try {
-      return {
-        message: JSON.stringify(errorEventOrReason),
-        name: 'UnknownErrorType',
-        stack: null,
-      };
-    } catch (e) {
-      return {
-        message: String(errorEventOrReason),
-        name: 'UnknownErrorTypeNonStringifiable',
-        stack: null,
-      };
-    }
-  }
-
-  /**
-   * Converts an array of arguments (from log/error) into a single string.
-   * Handles Error objects specially to include their message and stack.
-   * @param {Array<*>} args - Arguments passed to console methods.
-   * @return {string} A string representation of the arguments.
-   */
-  function stringifyArgs(args) {
-    return args
-      .map((arg) => {
-        if (arg instanceof Error) {
-          const {message, stack} = arg;
-          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
-        }
-        if (typeof arg === 'object' && arg !== null) {
-          try {
-            return JSON.stringify(arg);
-          } catch (error) {
-            return '[Circular Object]';
-          }
-        } else {
-          return String(arg);
-        }
-      })
-      .join(' ');
-  }
-
-  console.log = function(...args) {
-    const logString = stringifyArgs(args);
-    window.parent.postMessage({ type: 'log', message: logString }, '*');
-    originalConsoleLog.apply(console, args);
-  };
-
-  console.error = function(...args) {
-    let errorData;
-    if (args.length > 0 && args[0] instanceof Error) {
-      const err = args[0];
-      // If the first arg is an Error, capture its details.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        ...getErrorObject(err),
-        rawArgsString: stringifyArgs(args.slice(1)),
-        timestamp: new Date().toISOString(),
-      };
-    } else {
-      // If not an Error object, treat all args as a general error message.
-      errorData = {
-        type: 'error',
-        source: 'CONSOLE_ERROR',
-        message: stringifyArgs(args),
-        name: 'ConsoleLoggedError',
-        stack: null,
-        timestamp: new Date().toISOString(),
-      };
-    }
-    window.parent.postMessage(errorData, '*');
-    originalConsoleError.apply(console, args);
-  };
-
-  // Listen for global unhandled synchronous errors.
-  window.addEventListener('error', function(event) {
-    const errorDetails = event.error ? getErrorObject(event.error) : {
-      message: event.message,
-      name: 'GlobalError',
-      stack: null,
-      filename: event.filename,
-      lineno: event.lineno,
-      colno: event.colno,
-    };
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'global',
-      ...errorDetails,
-      message: errorDetails.message || event.message,
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-  // Listen for unhandled promise rejections (asynchronous errors).
-  window.addEventListener('unhandledrejection', function(event) {
-    const errorDetails = getErrorObject(event.reason);
-
-    window.parent.postMessage({
-      type: 'error',
-      source: 'unhandledrejection',
-      ...errorDetails,
-      message: errorDetails.message || 'Unhandled Promise Rejection',
-      timestamp: new Date().toISOString(),
-    }, '*');
-  });
-
-})();</script>
+<!DOCTYPE html><html lang="vi"><head>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>GaiiC | Quản lý công trình</title>
@@ -773,8 +773,8 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
     <meta name="theme-color" content="#7C3A06">
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='24' fill='%23FFFFFF'/%3E%3Cg fill='%23934B05'%3E%3Cpolygon points='58,28 16,58 16,74 44,92 44,82 26,70 26,62 58,39'/%3E%3Cpolygon points='35,62 58,68 58,108 50,110 50,74 35,65'/%3E%3Cpolygon points='72,12 114,42 114,54 82,31 82,97 114,74 114,86 72,116'/%3E%3C/g%3E%3C/svg%3E">
     <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='24' fill='%23FFFFFF'/%3E%3Cg fill='%23934B05'%3E%3Cpolygon points='58,28 16,58 16,74 44,92 44,82 26,70 26,62 58,39'/%3E%3Cpolygon points='35,62 58,68 58,108 50,110 50,74 35,65'/%3E%3Cpolygon points='72,12 114,42 114,54 82,31 82,97 114,74 114,86 72,116'/%3E%3C/g%3E%3C/svg%3E">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&amp;family=Playfair+Display:wght@700;800&amp;display=swap" rel="stylesheet">
+
+
     <style id="dynamic-style-root">
         :root {
             --app-font: 'Be Vietnam Pro', sans-serif;
@@ -865,7 +865,40 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
             tfoot { display: table-footer-group; }
         }
     </style>
-<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.relative{position:relative}.inset-0{inset:0px}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.ml-3{margin-left:0.75rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-4{margin-top:1rem}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-14{height:3.5rem}.h-3\.5{height:0.875rem}.h-5{height:1.25rem}.h-9{height:2.25rem}.h-full{height:100%}.h-screen{height:100vh}.h-1\.5{height:0.375rem}.h-4{height:1rem}.w-3\.5{width:0.875rem}.w-5{width:1.25rem}.w-72{width:18rem}.w-9{width:2.25rem}.w-full{width:100%}.w-1\.5{width:0.375rem}.w-10{width:2.5rem}.w-14{width:3.5rem}.w-16{width:4rem}.w-20{width:5rem}.w-24{width:6rem}.w-28{width:7rem}.w-4{width:1rem}.w-auto{width:auto}.min-w-0{min-width:0px}.min-w-\[165px\]{min-width:165px}.min-w-\[190px\]{min-width:190px}.max-w-xl{max-width:36rem}.max-w-\[1400px\]{max-width:1400px}.max-w-\[260px\]{max-width:260px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.rotate-90{--tw-rotate:90deg;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.select-text{-webkit-user-select:text;user-select:text}.resize-none{resize:none}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-0\.5{gap:0.125rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.gap-x-6{column-gap:1.5rem}.gap-y-1{row-gap:0.25rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-pre-line{white-space:pre-line}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-md{border-radius:0.375rem}.border{border-width:1px}.border-x{border-left-width:1px;border-right-width:1px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-l{border-left-width:1px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-\[\#C4B29D\]{--tw-border-opacity:1;border-color:rgb(196 178 157 / var(--tw-border-opacity, 1))}.border-\[\#C9B9A6\]{--tw-border-opacity:1;border-color:rgb(201 185 166 / var(--tw-border-opacity, 1))}.border-\[\#D4C5B4\]{--tw-border-opacity:1;border-color:rgb(212 197 180 / var(--tw-border-opacity, 1))}.border-\[\#D5C7B6\]{--tw-border-opacity:1;border-color:rgb(213 199 182 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-500\/40{border-color:rgb(245 158 11 / 0.4)}.border-white\/25{border-color:rgb(255 255 255 / 0.25)}.border-\[\#333333\]{--tw-border-opacity:1;border-color:rgb(51 51 51 / var(--tw-border-opacity, 1))}.border-\[\#7C3A06\]{--tw-border-opacity:1;border-color:rgb(124 58 6 / var(--tw-border-opacity, 1))}.border-\[\#A8927B\]{--tw-border-opacity:1;border-color:rgb(168 146 123 / var(--tw-border-opacity, 1))}.border-\[\#B5A28B\]{--tw-border-opacity:1;border-color:rgb(181 162 139 / var(--tw-border-opacity, 1))}.border-\[\#B9A793\]{--tw-border-opacity:1;border-color:rgb(185 167 147 / var(--tw-border-opacity, 1))}.border-\[\#C4B29B\]{--tw-border-opacity:1;border-color:rgb(196 178 155 / var(--tw-border-opacity, 1))}.border-\[\#C9B59C\]{--tw-border-opacity:1;border-color:rgb(201 181 156 / var(--tw-border-opacity, 1))}.border-\[\#D2C4B4\]{--tw-border-opacity:1;border-color:rgb(210 196 180 / var(--tw-border-opacity, 1))}.border-\[\#E2D6C5\]{--tw-border-opacity:1;border-color:rgb(226 214 197 / var(--tw-border-opacity, 1))}.border-\[\#bfa88e\]{--tw-border-opacity:1;border-color:rgb(191 168 142 / var(--tw-border-opacity, 1))}.border-\[\#d8c7b3\]{--tw-border-opacity:1;border-color:rgb(216 199 179 / var(--tw-border-opacity, 1))}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.bg-\[\#7C3A06\]{--tw-bg-opacity:1;background-color:rgb(124 58 6 / var(--tw-bg-opacity, 1))}.bg-\[\#D8CEC0\]{--tw-bg-opacity:1;background-color:rgb(216 206 192 / var(--tw-bg-opacity, 1))}.bg-\[\#E3DBD0\]{--tw-bg-opacity:1;background-color:rgb(227 219 208 / var(--tw-bg-opacity, 1))}.bg-\[\#EFE8DD\]{--tw-bg-opacity:1;background-color:rgb(239 232 221 / var(--tw-bg-opacity, 1))}.bg-\[\#F7F3EC\]{--tw-bg-opacity:1;background-color:rgb(247 243 236 / var(--tw-bg-opacity, 1))}.bg-\[\#F7F3EC\]\/95{background-color:rgb(247 243 236 / 0.95)}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-900\/70{background-color:rgb(120 53 15 / 0.7)}.bg-black\/50{background-color:rgb(0 0 0 / 0.5)}.bg-red-100{--tw-bg-opacity:1;background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-\[\#217346\]{--tw-bg-opacity:1;background-color:rgb(33 115 70 / var(--tw-bg-opacity, 1))}.bg-\[\#D8CBB8\]{--tw-bg-opacity:1;background-color:rgb(216 203 184 / var(--tw-bg-opacity, 1))}.bg-\[\#E9DFD1\]{--tw-bg-opacity:1;background-color:rgb(233 223 209 / var(--tw-bg-opacity, 1))}.bg-\[\#EFE4D4\]{--tw-bg-opacity:1;background-color:rgb(239 228 212 / var(--tw-bg-opacity, 1))}.bg-\[\#F3ECE2\]{--tw-bg-opacity:1;background-color:rgb(243 236 226 / var(--tw-bg-opacity, 1))}.bg-\[\#F5EFE6\]{--tw-bg-opacity:1;background-color:rgb(245 239 230 / var(--tw-bg-opacity, 1))}.bg-\[\#FAF7F2\]{--tw-bg-opacity:1;background-color:rgb(250 247 242 / var(--tw-bg-opacity, 1))}.bg-\[\#FFFF00\]{--tw-bg-opacity:1;background-color:rgb(255 255 0 / var(--tw-bg-opacity, 1))}.bg-amber-500{--tw-bg-opacity:1;background-color:rgb(245 158 11 / var(--tw-bg-opacity, 1))}.bg-blue-100{--tw-bg-opacity:1;background-color:rgb(219 234 254 / var(--tw-bg-opacity, 1))}.bg-current{background-color:currentColor}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-stone-200{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.bg-transparent{background-color:transparent}.bg-white\/80{background-color:rgb(255 255 255 / 0.8)}.object-contain{object-fit:contain}.p-1\.5{padding:0.375rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.pb-20{padding-bottom:5rem}.pb-0\.5{padding-bottom:0.125rem}.pb-1{padding-bottom:0.25rem}.pb-2{padding-bottom:0.5rem}.pb-3{padding-bottom:0.75rem}.pl-2{padding-left:0.5rem}.pt-0{padding-top:0px}.pt-0\.5{padding-top:0.125rem}.pt-1{padding-top:0.25rem}.pt-1\.5{padding-top:0.375rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.align-top{vertical-align:top}.align-middle{vertical-align:middle}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[10\.5px\]{font-size:10.5px}.text-\[9px\]{font-size:9px}.text-base{font-size:1rem;line-height:1.5rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-extrabold{font-weight:800}.font-normal{font-weight:400}.uppercase{text-transform:uppercase}.italic{font-style:italic}.not-italic{font-style:normal}.leading-tight{line-height:1.25}.leading-none{line-height:1}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-tight{letter-spacing:-0.025em}.text-\[\#4A2203\]{--tw-text-opacity:1;color:rgb(74 34 3 / var(--tw-text-opacity, 1))}.text-\[\#5C2B04\]{--tw-text-opacity:1;color:rgb(92 43 4 / var(--tw-text-opacity, 1))}.text-\[\#6B5A49\]{--tw-text-opacity:1;color:rgb(107 90 73 / var(--tw-text-opacity, 1))}.text-amber-100{--tw-text-opacity:1;color:rgb(254 243 199 / var(--tw-text-opacity, 1))}.text-amber-200\/90{color:rgb(253 230 138 / 0.9)}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-\[\#111111\]{--tw-text-opacity:1;color:rgb(17 17 17 / var(--tw-text-opacity, 1))}.text-\[\#1E1813\]{--tw-text-opacity:1;color:rgb(30 24 19 / var(--tw-text-opacity, 1))}.text-\[\#24170D\]{--tw-text-opacity:1;color:rgb(36 23 13 / var(--tw-text-opacity, 1))}.text-\[\#2D1F14\]{--tw-text-opacity:1;color:rgb(45 31 20 / var(--tw-text-opacity, 1))}.text-\[\#3D2E22\]{--tw-text-opacity:1;color:rgb(61 46 34 / var(--tw-text-opacity, 1))}.text-\[\#4A3B30\]{--tw-text-opacity:1;color:rgb(74 59 48 / var(--tw-text-opacity, 1))}.text-\[\#4E4238\]{--tw-text-opacity:1;color:rgb(78 66 56 / var(--tw-text-opacity, 1))}.text-\[\#524337\]{--tw-text-opacity:1;color:rgb(82 67 55 / var(--tw-text-opacity, 1))}.text-\[\#5C4A3A\]{--tw-text-opacity:1;color:rgb(92 74 58 / var(--tw-text-opacity, 1))}.text-\[\#6E3508\]{--tw-text-opacity:1;color:rgb(110 53 8 / var(--tw-text-opacity, 1))}.text-\[\#7C3A06\]{--tw-text-opacity:1;color:rgb(124 58 6 / var(--tw-text-opacity, 1))}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-blue-900{--tw-text-opacity:1;color:rgb(30 58 138 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-gray-400{--tw-text-opacity:1;color:rgb(156 163 175 / var(--tw-text-opacity, 1))}.text-gray-500{--tw-text-opacity:1;color:rgb(107 114 128 / var(--tw-text-opacity, 1))}.text-gray-600{--tw-text-opacity:1;color:rgb(75 85 99 / var(--tw-text-opacity, 1))}.text-gray-700{--tw-text-opacity:1;color:rgb(55 65 81 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.text-stone-800{--tw-text-opacity:1;color:rgb(41 37 36 / var(--tw-text-opacity, 1))}.opacity-25{opacity:0.25}.opacity-50{opacity:0.5}.opacity-75{opacity:0.75}.opacity-80{opacity:0.8}.opacity-85{opacity:0.85}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_-4px_12px_rgba\(0\2c 0\2c 0\2c 0\.05\)\]{--tw-shadow:0 -4px 12px rgba(0,0,0,0.05);--tw-shadow-colored:0 -4px 12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-\[1px\]{--tw-backdrop-blur:blur(1px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.duration-300{transition-duration:300ms}.hover\:bg-\[\#5E2B04\]:hover{--tw-bg-opacity:1;background-color:rgb(94 43 4 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#E5DCCF\]:hover{--tw-bg-opacity:1;background-color:rgb(229 220 207 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-200:hover{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-50:hover{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-900:hover{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.hover\:bg-white:hover{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#195936\]:hover{--tw-bg-opacity:1;background-color:rgb(25 89 54 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#D2C4B0\]:hover{--tw-bg-opacity:1;background-color:rgb(210 196 176 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#D5C9B9\]:hover{--tw-bg-opacity:1;background-color:rgb(213 201 185 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-100\/80:hover{background-color:rgb(254 243 199 / 0.8)}.hover\:bg-amber-50\/40:hover{background-color:rgb(255 251 235 / 0.4)}.hover\:bg-red-50:hover{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.group:hover .group-hover\:opacity-100{opacity:1}@media (min-width: 768px){.md\:col-span-2{grid-column:span 2 / span 2}.md\:w-96{width:24rem}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:flex-row{flex-direction:row}.md\:p-6{padding:1.5rem}}@media (min-width: 1024px){.lg\:hidden{display:none}}</style></head>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.relative{position:relative}.inset-0{inset:0px}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.ml-3{margin-left:0.75rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-4{margin-top:1rem}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-14{height:3.5rem}.h-3\.5{height:0.875rem}.h-5{height:1.25rem}.h-9{height:2.25rem}.h-full{height:100%}.h-screen{height:100vh}.h-1\.5{height:0.375rem}.h-4{height:1rem}.w-3\.5{width:0.875rem}.w-5{width:1.25rem}.w-72{width:18rem}.w-9{width:2.25rem}.w-full{width:100%}.w-1\.5{width:0.375rem}.w-10{width:2.5rem}.w-14{width:3.5rem}.w-16{width:4rem}.w-20{width:5rem}.w-24{width:6rem}.w-28{width:7rem}.w-4{width:1rem}.w-auto{width:auto}.min-w-0{min-width:0px}.min-w-\[165px\]{min-width:165px}.min-w-\[190px\]{min-width:190px}.max-w-xl{max-width:36rem}.max-w-\[1400px\]{max-width:1400px}.max-w-\[260px\]{max-width:260px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.rotate-90{--tw-rotate:90deg;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.select-text{-webkit-user-select:text;user-select:text}.resize-none{resize:none}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-0\.5{gap:0.125rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.gap-x-6{column-gap:1.5rem}.gap-y-1{row-gap:0.25rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-pre-line{white-space:pre-line}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-md{border-radius:0.375rem}.border{border-width:1px}.border-x{border-left-width:1px;border-right-width:1px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-l{border-left-width:1px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-\[\#C4B29D\]{--tw-border-opacity:1;border-color:rgb(196 178 157 / var(--tw-border-opacity, 1))}.border-\[\#C9B9A6\]{--tw-border-opacity:1;border-color:rgb(201 185 166 / var(--tw-border-opacity, 1))}.border-\[\#D4C5B4\]{--tw-border-opacity:1;border-color:rgb(212 197 180 / var(--tw-border-opacity, 1))}.border-\[\#D5C7B6\]{--tw-border-opacity:1;border-color:rgb(213 199 182 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-500\/40{border-color:rgb(245 158 11 / 0.4)}.border-white\/25{border-color:rgb(255 255 255 / 0.25)}.border-\[\#333333\]{--tw-border-opacity:1;border-color:rgb(51 51 51 / var(--tw-border-opacity, 1))}.border-\[\#7C3A06\]{--tw-border-opacity:1;border-color:rgb(124 58 6 / var(--tw-border-opacity, 1))}.border-\[\#A8927B\]{--tw-border-opacity:1;border-color:rgb(168 146 123 / var(--tw-border-opacity, 1))}.border-\[\#B5A28B\]{--tw-border-opacity:1;border-color:rgb(181 162 139 / var(--tw-border-opacity, 1))}.border-\[\#B9A793\]{--tw-border-opacity:1;border-color:rgb(185 167 147 / var(--tw-border-opacity, 1))}.border-\[\#C4B29B\]{--tw-border-opacity:1;border-color:rgb(196 178 155 / var(--tw-border-opacity, 1))}.border-\[\#C9B59C\]{--tw-border-opacity:1;border-color:rgb(201 181 156 / var(--tw-border-opacity, 1))}.border-\[\#D2C4B4\]{--tw-border-opacity:1;border-color:rgb(210 196 180 / var(--tw-border-opacity, 1))}.border-\[\#E2D6C5\]{--tw-border-opacity:1;border-color:rgb(226 214 197 / var(--tw-border-opacity, 1))}.border-\[\#bfa88e\]{--tw-border-opacity:1;border-color:rgb(191 168 142 / var(--tw-border-opacity, 1))}.border-\[\#d8c7b3\]{--tw-border-opacity:1;border-color:rgb(216 199 179 / var(--tw-border-opacity, 1))}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-stone-300{--tw-border-opacity:1;border-color:rgb(214 211 209 / var(--tw-border-opacity, 1))}.bg-\[\#7C3A06\]{--tw-bg-opacity:1;background-color:rgb(124 58 6 / var(--tw-bg-opacity, 1))}.bg-\[\#D8CEC0\]{--tw-bg-opacity:1;background-color:rgb(216 206 192 / var(--tw-bg-opacity, 1))}.bg-\[\#E3DBD0\]{--tw-bg-opacity:1;background-color:rgb(227 219 208 / var(--tw-bg-opacity, 1))}.bg-\[\#EFE8DD\]{--tw-bg-opacity:1;background-color:rgb(239 232 221 / var(--tw-bg-opacity, 1))}.bg-\[\#F7F3EC\]{--tw-bg-opacity:1;background-color:rgb(247 243 236 / var(--tw-bg-opacity, 1))}.bg-\[\#F7F3EC\]\/95{background-color:rgb(247 243 236 / 0.95)}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-900\/70{background-color:rgb(120 53 15 / 0.7)}.bg-black\/50{background-color:rgb(0 0 0 / 0.5)}.bg-red-100{--tw-bg-opacity:1;background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-\[\#217346\]{--tw-bg-opacity:1;background-color:rgb(33 115 70 / var(--tw-bg-opacity, 1))}.bg-\[\#D8CBB8\]{--tw-bg-opacity:1;background-color:rgb(216 203 184 / var(--tw-bg-opacity, 1))}.bg-\[\#E9DFD1\]{--tw-bg-opacity:1;background-color:rgb(233 223 209 / var(--tw-bg-opacity, 1))}.bg-\[\#EFE4D4\]{--tw-bg-opacity:1;background-color:rgb(239 228 212 / var(--tw-bg-opacity, 1))}.bg-\[\#F3ECE2\]{--tw-bg-opacity:1;background-color:rgb(243 236 226 / var(--tw-bg-opacity, 1))}.bg-\[\#F5EFE6\]{--tw-bg-opacity:1;background-color:rgb(245 239 230 / var(--tw-bg-opacity, 1))}.bg-\[\#FAF7F2\]{--tw-bg-opacity:1;background-color:rgb(250 247 242 / var(--tw-bg-opacity, 1))}.bg-\[\#FFFF00\]{--tw-bg-opacity:1;background-color:rgb(255 255 0 / var(--tw-bg-opacity, 1))}.bg-amber-500{--tw-bg-opacity:1;background-color:rgb(245 158 11 / var(--tw-bg-opacity, 1))}.bg-blue-100{--tw-bg-opacity:1;background-color:rgb(219 234 254 / var(--tw-bg-opacity, 1))}.bg-current{background-color:currentColor}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-stone-200{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.bg-transparent{background-color:transparent}.bg-white\/80{background-color:rgb(255 255 255 / 0.8)}.object-contain{object-fit:contain}.p-1\.5{padding:0.375rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.pb-20{padding-bottom:5rem}.pb-0\.5{padding-bottom:0.125rem}.pb-1{padding-bottom:0.25rem}.pb-2{padding-bottom:0.5rem}.pb-3{padding-bottom:0.75rem}.pl-2{padding-left:0.5rem}.pt-0{padding-top:0px}.pt-0\.5{padding-top:0.125rem}.pt-1{padding-top:0.25rem}.pt-1\.5{padding-top:0.375rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.align-top{vertical-align:top}.align-middle{vertical-align:middle}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[10\.5px\]{font-size:10.5px}.text-\[9px\]{font-size:9px}.text-base{font-size:1rem;line-height:1.5rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-extrabold{font-weight:800}.font-normal{font-weight:400}.uppercase{text-transform:uppercase}.italic{font-style:italic}.not-italic{font-style:normal}.leading-tight{line-height:1.25}.leading-none{line-height:1}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-tight{letter-spacing:-0.025em}.text-\[\#4A2203\]{--tw-text-opacity:1;color:rgb(74 34 3 / var(--tw-text-opacity, 1))}.text-\[\#5C2B04\]{--tw-text-opacity:1;color:rgb(92 43 4 / var(--tw-text-opacity, 1))}.text-\[\#6B5A49\]{--tw-text-opacity:1;color:rgb(107 90 73 / var(--tw-text-opacity, 1))}.text-amber-100{--tw-text-opacity:1;color:rgb(254 243 199 / var(--tw-text-opacity, 1))}.text-amber-200\/90{color:rgb(253 230 138 / 0.9)}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-\[\#111111\]{--tw-text-opacity:1;color:rgb(17 17 17 / var(--tw-text-opacity, 1))}.text-\[\#1E1813\]{--tw-text-opacity:1;color:rgb(30 24 19 / var(--tw-text-opacity, 1))}.text-\[\#24170D\]{--tw-text-opacity:1;color:rgb(36 23 13 / var(--tw-text-opacity, 1))}.text-\[\#2D1F14\]{--tw-text-opacity:1;color:rgb(45 31 20 / var(--tw-text-opacity, 1))}.text-\[\#3D2E22\]{--tw-text-opacity:1;color:rgb(61 46 34 / var(--tw-text-opacity, 1))}.text-\[\#4A3B30\]{--tw-text-opacity:1;color:rgb(74 59 48 / var(--tw-text-opacity, 1))}.text-\[\#4E4238\]{--tw-text-opacity:1;color:rgb(78 66 56 / var(--tw-text-opacity, 1))}.text-\[\#524337\]{--tw-text-opacity:1;color:rgb(82 67 55 / var(--tw-text-opacity, 1))}.text-\[\#5C4A3A\]{--tw-text-opacity:1;color:rgb(92 74 58 / var(--tw-text-opacity, 1))}.text-\[\#6E3508\]{--tw-text-opacity:1;color:rgb(110 53 8 / var(--tw-text-opacity, 1))}.text-\[\#7C3A06\]{--tw-text-opacity:1;color:rgb(124 58 6 / var(--tw-text-opacity, 1))}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-blue-900{--tw-text-opacity:1;color:rgb(30 58 138 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-gray-400{--tw-text-opacity:1;color:rgb(156 163 175 / var(--tw-text-opacity, 1))}.text-gray-500{--tw-text-opacity:1;color:rgb(107 114 128 / var(--tw-text-opacity, 1))}.text-gray-600{--tw-text-opacity:1;color:rgb(75 85 99 / var(--tw-text-opacity, 1))}.text-gray-700{--tw-text-opacity:1;color:rgb(55 65 81 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.text-stone-800{--tw-text-opacity:1;color:rgb(41 37 36 / var(--tw-text-opacity, 1))}.opacity-25{opacity:0.25}.opacity-50{opacity:0.5}.opacity-75{opacity:0.75}.opacity-80{opacity:0.8}.opacity-85{opacity:0.85}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-\[0_-4px_12px_rgba\(0\2c 0\2c 0\2c 0\.05\)\]{--tw-shadow:0 -4px 12px rgba(0,0,0,0.05);--tw-shadow-colored:0 -4px 12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.backdrop-blur-\[1px\]{--tw-backdrop-blur:blur(1px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.duration-300{transition-duration:300ms}.hover\:bg-\[\#5E2B04\]:hover{--tw-bg-opacity:1;background-color:rgb(94 43 4 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#E5DCCF\]:hover{--tw-bg-opacity:1;background-color:rgb(229 220 207 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-200:hover{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-50:hover{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-900:hover{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.hover\:bg-white:hover{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#195936\]:hover{--tw-bg-opacity:1;background-color:rgb(25 89 54 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#D2C4B0\]:hover{--tw-bg-opacity:1;background-color:rgb(210 196 176 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#D5C9B9\]:hover{--tw-bg-opacity:1;background-color:rgb(213 201 185 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-100\/80:hover{background-color:rgb(254 243 199 / 0.8)}.hover\:bg-amber-50\/40:hover{background-color:rgb(255 251 235 / 0.4)}.hover\:bg-red-50:hover{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.group:hover .group-hover\:opacity-100{opacity:1}@media (min-width: 768px){.md\:col-span-2{grid-column:span 2 / span 2}.md\:w-96{width:24rem}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:flex-row{flex-direction:row}.md\:p-6{padding:1.5rem}}@media (min-width: 1024px){.lg\:hidden{display:none}}</style><style>body{font-family:Arial,sans-serif}.cardProject{border:1.5px solid #92623b!important;background:#fff9ef!important;box-shadow:0 2px 3px #59220020}.cardProject:has(.bg-amber-100){border-color:#753a0c!important}
+.tools,.stages{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0;align-items:center}
+.tools button,.stages button,.menuEntry,dialog button,.utility{background:#fffaf3;border:1px solid #bfa58a;color:#673812;font:600 12px Arial;padding:7px 9px;border-radius:7px;line-height:1.3}
+.tools button:hover,.menuEntry:hover,.stages button:hover,.stages .active,dialog button.primary,.utility:hover{background:#753908;color:white}
+.menuEntry{display:block;text-align:left;width:96%;margin:3px 0 3px auto;font-size:11px;border:none}
+dialog{margin:auto;border-radius:15px;background:white;padding:24px;max-width:min(420px,95vw);color:#492807;box-shadow:0 16px 60px #0003}
+dialog::backdrop{background:#21160bb0}dialog input{border:1px solid #a59179;padding:9px;width:100%;border-radius:6px;margin:12px 0}dialog button{margin:4px}dialog h3,.formTitle{font-weight:bold;margin-bottom:8px;color:#743707}
+.formGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.formGrid>*{min-width:0}.formGrid label{display:block;font-size:12px;font-weight:bold;margin-bottom:4px}.formGrid input,.formGrid select{min-width:0}.formGrid>div{grid-column:span 2}.formGrid>div.full{grid-column:1/-1}.formGrid>div.smallField{grid-column:span 1}
+#modal-box:has(.formGrid){max-width:940px;width:96vw;overflow:auto;max-height:94vh}
+#topbar{height:auto;min-height:58px;flex-wrap:wrap;padding-block:6px}#topbar-actions{flex-wrap:wrap}
+.quotation,.quotation *{font-family:"Times New Roman",serif!important}
+.quotation{font-size:14px;line-height:1.32;color:#191919}
+.brandLine,.signatures{display:grid;grid-template-columns:35% 65%;text-align:center;align-items:center;font-size:13px}
+.brandLine>div:first-child{display:flex;align-items:center;gap:6px;color:#85420f;font-size:16px}.brandLine svg,.brandLine img{width:48px;max-height:64px;object-fit:contain}.brandLine i{font-size:12px;font-weight:400}
+.clientLines{display:grid;grid-template-columns:115px 14px 1fr;gap:2px;margin:6px 0 14px}.signatures{align-items:start;min-height:120px;break-inside:avoid}.totals{margin:12px 0;break-inside:avoid}.totals input{max-width:44%}
+.quoteGrid{width:100%;table-layout:fixed;font-size:12px}.quoteGrid :is(td,th){padding:5px 2px!important;overflow-wrap:anywhere;width:auto!important;line-height:1.25}.quoteGrid :is(input,textarea,select){width:100%!important;min-width:0!important;font-size:inherit!important;padding:1px!important;line-height:1.3;white-space:pre-wrap}.quoteGrid select{appearance:none;text-align:center}.quoteGrid td[title],.quoteGrid tfoot td:last-of-type{white-space:nowrap}.quoteGrid td.no-print>div{display:flex;flex-wrap:wrap;gap:2px}.quoteGrid tfoot{display:table-row-group}.printValue{display:none}
+@media screen{.quotation{width:min(100%,max(980px,53vw));min-width:860px;padding:26px 22px}.quotation .quoteGrid td{font-size:13px}.quoteGrid input:focus{background:#fff6de!important}.quoteGrid .print-cell-text,.quoteGrid .print-unit-text{display:none}}
+@media(max-width:700px){.formGrid>div.smallField{grid-column:span 2}.formGrid>div:not(.smallField){grid-column:1/-1}#workspace{overflow:auto}#topbar-actions{max-width:100%}}
+@media print{.quoteGrid .col11{display:none}.quoteGrid .col1{width:19%!important}.quoteGrid .col8{width:12%!important}.quoteGrid .col9{width:14%!important}.quoteGrid :is(th,td){font-size:10.5px!important;padding:4px 1px!important}.quotation input,.quotation select,.quotation textarea,.no-print,dialog{display:none!important}.printValue{display:inline!important;overflow-wrap:anywhere;white-space:pre-wrap}.brandLine{font-size:12px}.quoteGrid tfoot{display:table-row-group!important}#workspace>div{max-width:none!important;margin:0!important}.quotation{margin:0!important}.totals{font-size:12px}#workspace{display:block!important}}
+
+#modal-box{max-height:94vh;overflow:auto;max-width:min(94vw,650px)}
+#modal-box>div:first-child{padding:13px 20px}#modal-box>form{padding:18px 20px}#modal-box>form>div+div{margin-top:14px}#modal-box form>div:last-child{display:flex;justify-content:flex-end;gap:10px;padding-top:12px}
+#modal-box button[type=submit],.bg-red-700{background:#783905!important;color:white;padding:8px 16px;border-radius:7px}
+#modal-box input:not([type=checkbox]),#modal-box select,#modal-box textarea{border:1px solid #c9b9a6;border-radius:7px;padding:7px 9px;max-width:100%;color:#402a1a}
+#modal-box input:disabled{color:#655849;opacity:1}.formGrid .formTitle{padding:7px 10px;background:#f6eee4;margin:0;border-radius:5px}
+#modal-box input:focus,#modal-box select:focus{outline:2px solid #b97835}
+#modal-box textarea{width:100%}.quoteGrid .opacity-25{opacity:.8}.bg-red-50{background:#fff5ec;padding:8px 12px;color:#853c1b}
+#workspace [contenteditable],.contract-editor{font-family:"Times New Roman",serif;line-height:1.55;overflow-wrap:anywhere}
+#workspace [hidden]{display:none!important}
+#workspace .a4-sheet:not(.quotation){max-width:100%}
+#workspace :is(button,input,select):focus-visible{outline:2px solid #af681d}
+@media print{.signatures{min-height:95px}.quotation .printValue{white-space:normal}.quoteGrid td:nth-child(10){white-space:nowrap}.quotation .quoteGrid td:nth-child(9) .printValue{white-space:nowrap}}
+
+</style></head>
 <body class="h-screen flex overflow-hidden select-none">
 
     <!-- SIDEBAR -->
@@ -875,7 +908,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                 <div class="w-9 h-9 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center font-serif-brand font-bold text-lg tracking-wider">G</div>
                 <div>
                     <div class="font-bold text-sm tracking-wide leading-tight">GaiiC Studio</div>
-                    <div class="text-[11px] text-amber-200/90 font-medium">Quản lý Báo giá &amp; Finance</div>
+                    <div class="text-[11px] text-amber-200/90 font-medium">Báo giá và tài chính</div>
                 </div>
             </div>
             <span class="text-[10px] bg-amber-900/70 border border-amber-500/40 px-2 py-0.5 rounded-full text-amber-100 font-semibold">2027</span>
@@ -937,7 +970,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
 
         <div id="bottom-fixed-sheet-bar" class="no-print bg-[#F7F3EC]/95 backdrop-blur border-t border-[#C9B9A6] px-4 py-2 items-center justify-between gap-3 z-20 shrink-0 shadow-[0_-4px_12px_rgba(0,0,0,0.05)] flex">
             <div class="flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
-                <span class="text-[11px] font-bold text-[#5C2B04] shrink-0 mr-1">Sheet:</span>
+                <span class="text-[11px] font-bold text-[#5C2B04] shrink-0 mr-1">Bảng:</span>
                 
                     <div class="flex items-center rounded-lg overflow-hidden border shrink-0 border-[#7C3A06] bg-[#7C3A06] text-white">
                         <button type="button" onclick="projSwitchSheet(0)" class="px-2.5 py-1 text-xs font-bold">BÁO GIÁ TỔNG HỢP (27.450.000đ)</button>
@@ -945,7 +978,7 @@ url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMExce
                     </div>
                 
             </div>
-            <button type="button" onclick="projAddSheetModal()" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] hover:bg-[#5E2B04] text-white text-xs font-bold shrink-0 shadow-sm">+ Thêm hạng mục lớn (Sheet)</button>
+            <button type="button" onclick="projAddSheetModal()" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] hover:bg-[#5E2B04] text-white text-xs font-bold shrink-0 shadow-sm">+ Thêm hạng mục lớn</button>
         </div>
     </div>
 
@@ -1005,7 +1038,7 @@ const DEFAULT_COMPANY = {
     logoDataUrl: "",
     fontFamily: "'Be Vietnam Pro', sans-serif",
     fontSize: "14px",
-    quoteNote: "Báo giá trên đã bao gồm chi phí vận chuyển, lắp đặt trọn gói tại công trình\n- Báo giá có hiệu lực trong vòng 15 ngày kể từ ngày phát hành.\nHà nội, Ngày tháng.......\n\n\nCTY THHH GAII.C"
+    quoteNote: "Báo giá trên đã bao gồm chi phí vận chuyển, lắp đặt trọn gói tại công trình\n- Báo giá có hiệu lực trong vòng 15 ngày kể từ ngày phát hành."
 };
 
 let isCompanyProfileUnlocked = false;
@@ -1238,7 +1271,7 @@ let appState = {
         customContractTemplates: [],
         customQuoteTemplates: [],
         otherDocs: {},
-        collapsedSidebarGroups: { info: false, quoteTpl: false, projects: false, finance: false }
+        collapsedSidebarGroups: { info: false, contracts: true, docs: true, quoteTpl: true, projects: false, finance: false }
     }
 };
 
@@ -1249,7 +1282,7 @@ const OTHER_DOCS_LIST = [
     { key: "giay_de_nghi_tam_ung", label: "Giấy đề nghị tạm ứng" },
     { key: "giay_moi_nghiem_thu", label: "Giấy mời nghiệm thu" },
     { key: "giay_uy_quyen", label: "Giấy ủy quyền" },
-    { key: "mau_ds_uy_quyen_cong_nhan", label: "Mẫu DS ủy quyền công nhân" }
+    { key: "mau_ds_uy_quyen_cong_nhan", label: "Danh sách ủy quyền công nhân" }
 ];
 
 function createDefaultOtherDocHtml(docItem, project = null) {
@@ -1259,11 +1292,13 @@ function createDefaultOtherDocHtml(docItem, project = null) {
     const cName = project ? toUpperClientName(project.clientName) : "{{TEN_KHACH_HANG}}";
     const cAddr = project ? toTitleCaseVN(project.clientAddress) : "{{DIA_CHI_CONG_TRINH}}";
     const cNum = project ? (project.contractNumber || "...") : "{{SO_HOP_DONG}}";
+    const detail=docDetail(docItem.key,project,c);
     return `
+    ${docItem.key==="giay_de_nghi_tam_ung"?`<div class="brandLine"><div>${GAIIC_BRAND_LOGO_SVG}<strong>NỘI THẤT GAII.C</strong></div><b>${escapeHtml(c.fullName)}</b></div>`:""}
         <div style="text-align:center; margin-bottom:14pt;">
             <div style="font-weight:bold; font-size:13pt;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
             <div style="font-weight:bold; font-size:12.5pt; text-decoration:underline;">Độc lập - Tự do - Hạnh phúc</div>
-            <div style="margin-top:16pt; font-weight:bold; font-size:15pt; text-transform:uppercase;">${escapeHtml(docItem.label)}</div>
+            <div style="margin-top:16pt; font-weight:bold; font-size:15pt; text-transform:uppercase;">${escapeHtml(docItem.label)+(docItem.key==="giay_de_nghi_tam_ung"?" (Lần …)":"")}</div>
             <div style="font-style:italic; font-size:11.5pt;">Căn cứ Hợp đồng số: ${escapeHtml(cNum)}</div>
         </div>
         <p>Hôm nay, ngày ${String(now.getDate()).padStart(2, "0")} tháng ${String(now.getMonth() + 1).padStart(2, "0")} năm ${now.getFullYear()}, tại ${escapeHtml(cAddr)}, chúng tôi gồm:</p>
@@ -1271,7 +1306,7 @@ function createDefaultOtherDocHtml(docItem, project = null) {
         <p><b>Bên B (Đơn vị thực hiện):</b> ${escapeHtml(c.fullName)} — Đại diện: <b>${escapeHtml(c.representative)}</b> (${escapeHtml(c.position)})</p>
         <p><b>Công trình:</b> ${escapeHtml(pName || "................................................")}</p>
         <p><b>Địa chỉ:</b> ${escapeHtml(cAddr || "................................................")}</p>
-        <p><b>Nội dung thực hiện:</b> Các bên thống nhất xác nhận nội dung theo hồ sơ ${escapeHtml(docItem.label.toLowerCase())} tại công trình nêu trên.</p>
+        ${detail || "Nội dung thực hiện ................................................................................................"}
         <table style="width:100%; margin-top:24pt; border-collapse:collapse; text-align:center;">
             <tr>
                 <td style="width:50%; vertical-align:top;"><b>ĐẠI DIỆN BÊN A</b><br><i>(Ký, ghi rõ họ tên)</i><br><br><br><br><b>${escapeHtml(cName)}</b></td>
@@ -1335,7 +1370,7 @@ function pruneExpiredTrash() {
 
 function loadState() {
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = initialData;
         if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed && typeof parsed === 'object') {
@@ -1372,7 +1407,7 @@ function loadState() {
 
 function saveState() {
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        persist();
         pruneExpiredTrash();
         applyAppearanceSettings();
     } catch (e) { showToast("Không thể lưu vào trình duyệt!", "error"); }
@@ -1403,7 +1438,7 @@ function formatNumber(num) {
 
 function parseNum(val) {
     if (val === "" || val === null || val === undefined) return 0;
-    const raw = String(val).trim().toLowerCase().replace(/\s+/g, "");
+    const raw = String(val).trim().toLowerCase().replace(/[đ₫]$/,"").trim().replace(/\s+/g, "");
     const tyMatch = raw.match(/^([0-9.,]+)(tỷ|ty|b)$/);
     if (tyMatch) {
         const num = parseFloat(tyMatch[1].replace(",", "."));
@@ -1609,17 +1644,18 @@ function getProjectMissingInfoWarnings(proj) {
     if (!proj) return warnings;
     if (!String(proj.clientName || "").trim()) warnings.push("tên khách hàng");
     const digits = String(proj.clientPhone || "").replace(/\D/g, "");
-    if (!digits) warnings.push("SĐT khách hàng");
+    if (!digits) warnings.push("số điện thoại khách hàng");
     else if (digits.length !== 10) warnings.push("SĐT chưa đủ 10 số");
     if (!String(proj.clientAddress || "").trim()) warnings.push("địa chỉ");
     return warnings;
 }
 
 function getNextProjectContractNumber(contractType = "thi_cong", versionIndex = 0) {
+    const reserved=Number(appState.lastNumber||0);
     const defaultPrefix = contractType === "thiet_ke" ? "HĐTK-GAIIC" : (appState.company?.contractPrefix || "HĐKT-GAIIC");
     const year = new Date().getFullYear() >= 2027 ? new Date().getFullYear() : 2027;
-    let maxSeq = 0;
-    [...(appState.projects || []), ...(appState.trashProjects || []).map(t => t.project)].forEach(p => {
+    let maxSeq = reserved;
+    [...(appState.projects || []), ...(appState.trashProjects || []).map(t => t.project)].flatMap(p=>p?[p,...(p.stages||[])]:[]).forEach(p => {
         if (!p) return;
         const m = String(p.contractNumber || "").match(/^(\d{1,3})\//);
         if (m) { const num = parseInt(m[1], 10); if (!isNaN(num) && num > maxSeq) maxSeq = num; }
@@ -1629,7 +1665,7 @@ function getNextProjectContractNumber(contractType = "thi_cong", versionIndex = 
 }
 
 function syncContractNumberForVersion(proj, verIdx) {
-    if (!proj) return;
+    if (!proj) return; if(proj.stages?.length)return;
     const cur = String(proj.contractNumber || "").trim();
     if (!cur) { proj.contractNumber = getNextProjectContractNumber(proj.contractType, verIdx); return; }
     const cleaned = cur.replace(/-L\d+$/i, "");
@@ -1668,6 +1704,7 @@ function renderContractFromTemplate(project, overrideContractType = null) {
     };
     let html = tpl.body;
     Object.keys(map).forEach(key => { html = html.split(key).join(map[key]); });
+    if(project.stageKind==="appendix")return `<h1 style="text-align:center;font-size:17pt;font-weight:bold">PHỤ LỤC HỢP ĐỒNG</h1><p>Số: ${escapeHtml(project.contractNumber)}</p><p>Kèm theo hợp đồng số ${escapeHtml(project.parentNumber||'')}</p><p>Bên A: ${escapeHtml(project.clientName)}</p><p>Bên B: ${escapeHtml(c.fullName)}</p><p>Công trình: ${escapeHtml(project.name)}</p><p>Nội dung bổ sung: ………………………</p><p>Giá trị theo báo giá: ${formatMoney(fin.grandTotal)} đồng.</p><div class="signatures"><b>ĐẠI DIỆN BÊN A</b><b>ĐẠI DIỆN BÊN B</b></div>`;
     return html;
 }
 
@@ -1723,7 +1760,7 @@ function toggleSidebarGroup(groupKey) {
     renderSidebar();
 }
 
-function requestDeleteProjectWithSecurity(projectId) {
+function requestDeleteProjectWithSecurity(projectId) { if(projectKeys.has(projectId))return alert("Công trình đã mã hóa. Không thể chuyển vào thùng rác.");
     const proj = appState.projects.find(p => p.id === projectId);
     if (!proj) return;
     const reqPass = String(appState.company.deletePassword || "").trim();
@@ -1755,7 +1792,7 @@ function requestDeleteProjectWithSecurity(projectId) {
     backdrop.classList.add("flex");
 }
 
-function executeMoveProjectToTrash(projectId) {
+function executeMoveProjectToTrash(projectId) { if(projectKeys.has(projectId))return;
     const proj = appState.projects.find(p => p.id === projectId);
     if (!proj) return;
     const reqPass = String(appState.company.deletePassword || "").trim();
@@ -1820,7 +1857,7 @@ function renderSidebar() {
             const barColor = getTimelineColorClass(pct);
 
             return `
-            <div class="rounded-lg border ${isProjSelected ? 'border-[#7C3A06] bg-[#D8CBB8] shadow-sm' : 'border-[#B8A58E] bg-[#DDD2C2]'} overflow-hidden">
+            <div class="cardProject rounded-lg border ${isProjSelected ? 'border-[#7C3A06] bg-[#D8CBB8] shadow-sm' : 'border-[#B8A58E] bg-[#DDD2C2]'} overflow-hidden">
                 <div class="px-2.5 py-2 cursor-pointer hover:bg-[#D2C4B0] transition space-y-1.5" onclick="toggleProjectExpand('${proj.id}')">
                     <div class="flex items-start justify-between gap-1.5">
                         <div class="text-xs font-extrabold text-[#24170D] leading-snug" title="${escapeHtml(proj.name)}">${sttNum}. ${escapeHtml(toTitleCaseVN(proj.name))}</div>
@@ -1828,7 +1865,7 @@ function renderSidebar() {
                     </div>
 
                     <div class="text-[11px] font-bold text-[#3D2E22] truncate">
-                        ${escapeHtml(toUpperClientName(proj.clientName || "CHƯA CÓ TÊN KH"))}
+                        ${escapeHtml(toUpperClientName(proj.clientName || "CHƯA CÓ TÊN KHÁCH HÀNG"))}
                     </div>
 
                     <div class="flex items-center justify-between gap-1 flex-wrap text-[10.5px] text-[#4A2203]">
@@ -1837,7 +1874,7 @@ function renderSidebar() {
                             <span class="px-1.5 py-0.2 rounded bg-white/80 text-stone-800 border border-stone-300 font-semibold">${escapeHtml(proj.buildingType || "Nhà dân")}</span>
                             ${vatBadge}
                         </div>
-                        <span class="font-bold text-[10.5px] text-[#5C2B04]">${isDesignProj ? `TK: ${formatMoney(fin.grandTotal)}đ` : `TC: ${formatMoney(fin.grandTotal)}đ`}</span>
+                        <span class="font-bold text-[10.5px] text-[#5C2B04]">${isDesignProj ? `Thiết kế: ${formatMoney(fin.grandTotal)}đ` : `Thi công: ${formatMoney(fin.grandTotal)}đ`}</span>
                     </div>
 
                     <div class="text-[10.5px] text-[#2D1F14] font-medium truncate">
@@ -1863,7 +1900,7 @@ function renderSidebar() {
                             <button type="button" onclick="event.stopPropagation(); openEditProjectModal('${proj.id}')" class="px-2 py-0.5 rounded bg-white hover:bg-amber-50 text-[#5C2B04] border border-[#B5A28B] text-[10px] font-bold shadow-2xs">Sửa</button>
                             <button type="button" onclick="event.stopPropagation(); requestDeleteProjectWithSecurity('${proj.id}')" class="px-2 py-0.5 rounded bg-white hover:bg-red-50 text-red-700 border border-red-200 text-[10px] font-bold shadow-2xs">Xóa</button>
                         </div>
-                        ${missingWarnings.length > 0 ? `<span title="Thiếu: ${escapeHtml(missingWarnings.join(', '))}" class="text-[9.5px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-300 font-bold">! Thiếu TT</span>` : '<span></span>'}
+                        ${missingWarnings.length > 0 ? `<span title="Thiếu: ${escapeHtml(missingWarnings.join(', '))}" class="text-[9.5px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 border border-red-300 font-bold">! Thiếu thông tin</span>` : '<span></span>'}
                     </div>
                 </div>
 
@@ -1877,15 +1914,17 @@ function renderSidebar() {
                         <span class="truncate">2. ${escapeHtml(contractObj?.label || (isDesignProj ? 'Hợp đồng thiết kế' : 'Hợp đồng thi công'))}</span>
                         <span class="text-[10px] opacity-80 shrink-0">A4</span>
                     </button>
-                    ${isDesignProj ? `
-                    <button type="button" onclick="openConstructionContractForDesignProject('${proj.id}')" class="w-full text-left px-2.5 py-1.5 rounded text-xs flex items-center justify-between transition ${navBtnClass(appState.activeProjectId === proj.id && appState.activeView === 'project_contract' && proj.contractViewOverride === 'thi_cong')}">
-                        <span>↳ Hợp đồng thi công</span><span class="text-[10px] opacity-80">A4</span>
-                    </button>` : ''}
+
+
+
+
                 </div>` : ''}
             </div>`;
         }).join("");
 
     container.innerHTML = `
+<div class="tools"><button onclick="adminToggle()">${isCompanyProfileUnlocked?'Khóa lại':'🔒 Admin sửa'}</button><button onclick="security()">Bảo mật</button><button onclick="shareDoc()">Chia sẻ</button></div>
+${lockedList()}
         <div>
             <button type="button" onclick="toggleSidebarGroup('info')" class="w-full px-2 mb-1.5 py-1 rounded hover:bg-[#D5C9B9] flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-[#6E3508]">
                 <span>I. Thông tin chung</span>
@@ -1894,12 +1933,12 @@ function renderSidebar() {
             ${isGrpInfoOpen ? `
             <div class="space-y-1">
                 <button type="button" onclick="switchGlobalView('company_info')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 ${navBtnClass(appState.activeView === 'company_info')}">
-                    <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>1.1 Hồ sơ công ty &amp; Logo</span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>1.1 Thông tin công ty</span>
                 </button>
-                <button type="button" onclick="switchGlobalView('contract_template')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'contract_template')}">
+                <button type="button" onclick="toggleSidebarGroup('contracts')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'contract_template')}">
                     <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>1.2 Mẫu hợp đồng</span></span>
-                    <span class="text-[10px] opacity-75">${getAllContractTypes().length} mẫu</span>
-                </button>
+<span>${collapsed.contracts?"▸":"▾"}</span>
+                </button>${collapsed.contracts?'':menuList(getAllContractTypes(),'contract_template')}
                 <div class="pt-0.5">
                     <button type="button" onclick="toggleSidebarGroup('quoteTpl')" class="w-full text-left px-3 py-1.5 rounded-lg text-xs font-bold text-[#4A2203] hover:bg-[#D5C9B9] flex items-center justify-between">
                         <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7C3A06]"></span><span>1.3 Mẫu bảng báo giá</span></span>
@@ -1921,13 +1960,13 @@ function renderSidebar() {
                                 <span class="truncate">${escapeHtml(cq.label)}</span><span class="text-[10px] opacity-75">Tự thêm</span>
                             </button>
                         `).join('')}
-                        <button type="button" onclick="openAddCustomQuoteTemplate()" class="w-full text-left px-2.5 py-1 rounded-md text-[11px] font-bold text-[#6E3508] hover:bg-amber-100/80 flex items-center gap-1">+ Thêm mẫu báo giá</button>
+${isCompanyProfileUnlocked?`                        <button type="button" onclick="openAddCustomQuoteTemplate()" class="w-full text-left px-2.5 py-1 rounded-md text-[11px] font-bold text-[#6E3508] hover:bg-amber-100/80 flex items-center gap-1">+ Thêm mẫu báo giá</button>`:""}
                     </div>` : ''}
                 </div>
-                <button type="button" onclick="switchGlobalView('other_docs')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'other_docs')}">
+                <button type="button" onclick="toggleSidebarGroup('docs')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'other_docs')}">
                     <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>1.4 Hồ sơ khác</span></span>
-                    <span class="text-[10px] opacity-75">${OTHER_DOCS_LIST.length} biểu mẫu</span>
-                </button>
+<span>${collapsed.docs?"▸":"▾"}</span>
+                </button>${collapsed.docs?'':menuList(OTHER_DOCS_LIST,'other_docs')}
             </div>` : ''}
         </div>
 
@@ -1972,6 +2011,7 @@ function downloadAppSourceHTML() {
     if (act) act.innerHTML = "";
     const tc = clone.querySelector("#toast-container");
     if (tc) tc.innerHTML = "";
+clone.querySelectorAll("#bottom-fixed-sheet-bar,#modal-box,#backup-gmail-hint,dialog").forEach(e=>e.innerHTML="");
     const htmlContent = "<!DOCTYPE html>\n" + clone.outerHTML;
     const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8" });
     const a = document.createElement("a");
@@ -1990,9 +2030,9 @@ function renderMainWorkspace() {
     actions.innerHTML = "";
     if (bottomBar) { bottomBar.classList.add("hidden"); bottomBar.classList.remove("flex"); bottomBar.innerHTML = ""; }
 
-    switch (appState.activeView) {
+    queueMicrotask(decorate);    switch (appState.activeView) {
         case "company_info":
-            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>1.1 Hồ sơ công ty &amp; Logo</span>`;
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>1.1 Thông tin công ty</span>`;
             renderCompanyInfoView(main);
             break;
         case "contract_template":
@@ -2133,7 +2173,8 @@ function renderOtherDocsView(container, actions) {
     const docItem = OTHER_DOCS_LIST.find(d => d.key === activeOtherDocKey) || OTHER_DOCS_LIST[0];
     if (!appState.settings.otherDocs) appState.settings.otherDocs = {};
     const boundProj = otherDocBindProjectId ? appState.projects.find(p => p.id === otherDocBindProjectId) : null;
-    const savedHtml = appState.settings.otherDocs[docItem.key] || createDefaultOtherDocHtml(docItem, boundProj);
+    const baseDoc=appState.settings.otherDocs[docItem.key];
+    const savedHtml=boundProj&&baseDoc?bindDoc(baseDoc,boundProj):baseDoc||createDefaultOtherDocHtml(docItem,boundProj);
 
     if (actions) {
         actions.innerHTML = `
@@ -2177,13 +2218,14 @@ function applyProjectToOtherDoc(projId) {
     const docItem = OTHER_DOCS_LIST.find(d => d.key === activeOtherDocKey) || OTHER_DOCS_LIST[0];
     const proj = projId ? appState.projects.find(p => p.id === projId) : null;
     if (!appState.settings.otherDocs) appState.settings.otherDocs = {};
-    appState.settings.otherDocs[docItem.key] = createDefaultOtherDocHtml(docItem, proj);
-    saveState();
+
+
     renderMainWorkspace();
     showToast(proj ? `Đã điền thông tin công trình "${proj.name}" vào ${docItem.label}!` : `Đã chuyển về mẫu chuẩn ${docItem.label}.`, "info");
 }
 
-function saveCurrentOtherDoc() {
+function saveCurrentOtherDoc() { if(!isCompanyProfileUnlocked)return;
+    if(otherDocBindProjectId)return showToast("Chọn mẫu trống để sửa bản gốc");
     const ed = document.getElementById("other-doc-editor");
     if (!ed) return;
     if (!appState.settings.otherDocs) appState.settings.otherDocs = {};
@@ -2284,11 +2326,11 @@ function renderCompanyInfoView(container) {
                             </div>
                             <div>
                                 <label class="block text-[11px] font-semibold text-[#5C2B04] mb-1">Mật khẩu Admin (Mở khóa 1.1)</label>
-                                <input type="password" id="comp_adminPassword" value="${escapeHtml(c.adminPassword || '')}" ${lockAttr} placeholder="Mặc định: gaiic2027" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs">
+                                <input type="password" id="comp_adminPassword" value="" ${lockAttr} placeholder="Để trống để giữ mật khẩu hiện tại" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs">
                             </div>
                             <div>
                                 <label class="block text-[11px] font-semibold text-[#5C2B04] mb-1">Mật khẩu xác nhận khi Xóa dự án</label>
-                                <input type="text" id="comp_deletePassword" value="${escapeHtml(c.deletePassword || '')}" ${lockAttr} placeholder="Để trống nếu không cần" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs">
+                                <input type="password" id="comp_deletePassword" value="${escapeHtml(locked ? '' : (c.deletePassword || ''))}" ${lockAttr} placeholder="Để trống nếu không cần" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs">
                             </div>
                         </div>
                     </div>
@@ -2346,7 +2388,7 @@ function openAdminUnlockCompanyModal() {
             <div>
                 <label class="block text-xs font-bold text-[#5C2B04] mb-1">Mật khẩu Admin *</label>
                 <input type="password" id="admin_unlock_pass" required autofocus placeholder="Nhập mật khẩu Admin..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2">
-                <div class="text-[11px] text-gray-500 mt-1">Mật khẩu mặc định nếu chưa đổi: <code>gaiic2027</code> hoặc <code>0111432735</code></div>
+<div>${adminConfigured()?"":"Lần đầu sử dụng, hãy tạo mật khẩu từ 8 ký tự."}</div>
             </div>
             <div class="flex justify-end gap-2 pt-2 border-t">
                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button>
@@ -2357,28 +2399,29 @@ function openAdminUnlockCompanyModal() {
     backdrop.classList.add("flex");
 }
 
-function verifyAdminUnlockCompany() {
-    const entered = (document.getElementById("admin_unlock_pass")?.value || "").trim();
-    const customAdminPass = String(appState.company.adminPassword || "").trim();
-    const validPasses = customAdminPass ? [customAdminPass] : ["gaiic2027", "0111432735", "admin"];
-    if (!validPasses.includes(entered)) {
-        showToast("Mật khẩu Admin không đúng!", "error");
-        return;
-    }
+async function verifyAdminUnlockCompany(){ if(!await checkAdmin())return;
+
+
+
+
+
+
+
     isCompanyProfileUnlocked = true;
     closeModal();
-    renderMainWorkspace();
+    renderMainWorkspace();renderSidebar();
     showToast("Đã mở khóa chế độ Admin!", "info");
 }
 
 function lockCompanyProfileAdmin() {
     isCompanyProfileUnlocked = false;
-    renderMainWorkspace();
+    renderMainWorkspace();renderSidebar();
     showToast("Đã đóng băng hồ sơ công ty.", "info");
 }
 
-function saveCompanyInfoForm() {
+async function saveCompanyInfoForm() { if(!isCompanyProfileUnlocked)return;
     if (isCompanyProfileUnlocked) {
+const next=document.getElementById('comp_adminPassword').value.trim();if(next&&!await changeAdmin(next))return;
         appState.company.fullName = document.getElementById("comp_fullName").value.trim();
         appState.company.shortName = appState.company.fullName;
         appState.company.accountHolder = appState.company.fullName;
@@ -2389,10 +2432,10 @@ function saveCompanyInfoForm() {
         appState.company.email = (document.getElementById("comp_email").value || "").split("-")[0].trim();
         appState.company.address = document.getElementById("comp_address").value.trim();
         appState.company.contractPrefix = document.getElementById("comp_contractPrefix").value.trim() || "HĐKT-GAIIC";
-        appState.company.adminPassword = document.getElementById("comp_adminPassword").value.trim();
+
         appState.company.deletePassword = document.getElementById("comp_deletePassword").value.trim();
         appState.company._adminCustomized = true;
-        isCompanyProfileUnlocked = false;
+        isCompanyProfileUnlocked = false;renderSidebar();
     }
     appState.company.backupGmail = document.getElementById("comp_backupGmail").value.trim();
     appState.company.bankAccount = "888099998686";
@@ -2406,7 +2449,7 @@ function saveCompanyInfoForm() {
     showToast("Đã lưu thông tin công ty & tự động khóa bảo vệ!");
 }
 
-function toggleContractPrefixLock() {
+function toggleContractPrefixLock() { if(!isCompanyProfileUnlocked)return;
     const inp = document.getElementById("comp_contractPrefix");
     if (!inp) return;
     inp.disabled = !inp.disabled;
@@ -2414,7 +2457,7 @@ function toggleContractPrefixLock() {
     else { showToast("Đã đóng băng quy tắc số hợp đồng.", "info"); }
 }
 
-function handleCompanyLogoUpload(event) {
+function handleCompanyLogoUpload(event) { if(!isCompanyProfileUnlocked)return;
     const file = event.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
@@ -2427,14 +2470,14 @@ function handleCompanyLogoUpload(event) {
     reader.readAsDataURL(file);
 }
 
-function clearCompanyLogo() {
+function clearCompanyLogo() { if(!isCompanyProfileUnlocked)return;
     appState.company.logoDataUrl = "";
     saveState();
     renderMainWorkspace();
     showToast("Đã khôi phục Logo GaiiC chuẩn.", "info");
 }
 
-function previewAppearanceLive() {
+function previewAppearanceLive() { if(!isCompanyProfileUnlocked)return;
     const fontEl = document.getElementById("comp_fontFamily");
     const sizeEl = document.getElementById("comp_fontSize");
     if (fontEl) appState.company.fontFamily = fontEl.value;
@@ -2446,7 +2489,7 @@ function previewAppearanceLive() {
 let currentContractTplTab = "thi_cong";
 function switchContractTplTab(type) { currentContractTplTab = type; renderMainWorkspace(); }
 
-function openAddCustomContractTemplate() {
+function openAddCustomContractTemplate() { if(!isCompanyProfileUnlocked)return;
     const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
     modal.innerHTML = `
         <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between">
@@ -2455,15 +2498,16 @@ function openAddCustomContractTemplate() {
         </div>
         <form onsubmit="event.preventDefault(); submitNewCustomContractTemplate();" class="p-5 space-y-3.5 text-sm">
             <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên mẫu hợp đồng *</label><input type="text" id="new_ctpl_label" required placeholder="VD: Hợp đồng cung cấp thiết bị..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
-            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp từ file (.txt, .html)</label><input type="file" accept=".txt,.html,.htm" onchange="previewUploadedContractFile(event)" class="w-full text-xs border border-[#C9B9A6] rounded-lg p-2 bg-[#FAF7F2]"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp từ file (.txt, .html, .docx)</label><input type="file" accept=".txt,.html,.htm,.docx" onchange="previewUploadedContractFile(event)" class="w-full text-xs border border-[#C9B9A6] rounded-lg p-2 bg-[#FAF7F2]"></div>
             <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nội dung mẫu</label><textarea id="new_ctpl_content" rows="5" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs"></textarea></div>
             <div class="flex justify-end gap-2 pt-2 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Tạo mẫu</button></div>
         </form>`;
     backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
 }
 
-function previewUploadedContractFile(event) {
+async function previewUploadedContractFile(event) { if(!isCompanyProfileUnlocked)return;
     const file = event.target.files[0]; if (!file) return;
+    if(/\.docx$/i.test(file.name)){try{const html=await wordText(file);document.getElementById('new_ctpl_content').value=html;document.getElementById('new_ctpl_label').value=file.name.slice(0,-5); }catch{showToast("Không đọc được văn bản Word","error")}return}
     const reader = new FileReader();
     reader.onload = e => {
         document.getElementById("new_ctpl_content").value = String(e.target.result || "");
@@ -2473,7 +2517,7 @@ function previewUploadedContractFile(event) {
     reader.readAsText(file, "UTF-8");
 }
 
-function submitNewCustomContractTemplate() {
+function submitNewCustomContractTemplate() { if(!isCompanyProfileUnlocked)return;
     const label = document.getElementById("new_ctpl_label").value.trim(); if (!label) return;
     const raw = document.getElementById("new_ctpl_content").value.trim();
     const key = "custom_ct_" + Date.now().toString(36);
@@ -2486,8 +2530,9 @@ function submitNewCustomContractTemplate() {
     showToast(`Đã thêm mẫu "${label}"!`);
 }
 
-function importContractTemplateFromFile(event) {
+async function importContractTemplateFromFile(event) { if(!isCompanyProfileUnlocked)return;
     const file = event.target.files[0]; if (!file) return;
+    if(/\.docx$/i.test(file.name)){try{const html=await wordText(file);document.getElementById('contract-tpl-editor').innerHTML=html;saveContractTemplate(); }catch{showToast("Không đọc được văn bản Word","error")}return}
     const reader = new FileReader();
     reader.onload = e => {
         const raw = String(e.target.result || "");
@@ -2502,7 +2547,7 @@ function importContractTemplateFromFile(event) {
     event.target.value = "";
 }
 
-function deleteCustomContractTemplate(key) {
+function deleteCustomContractTemplate(key) { if(!isCompanyProfileUnlocked)return;
     appState.settings.customContractTemplates = (appState.settings.customContractTemplates || []).filter(i => i.key !== key);
     delete appState.contractTemplates[key];
     currentContractTplTab = "thi_cong";
@@ -2523,7 +2568,7 @@ function renderContractTemplateView(container) {
                     <button type="button" onclick="openAddCustomContractTemplate()" class="px-3 py-2 rounded-lg text-xs font-bold bg-amber-100 text-[#6E3508] border border-amber-300">+ Thêm mẫu hợp đồng</button>
                 </div>
                 <div class="flex items-center gap-2 flex-wrap">
-                    <label class="px-3 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-semibold cursor-pointer">Nạp file (.txt/.html)<input type="file" accept=".txt,.html,.htm" onchange="importContractTemplateFromFile(event)" class="hidden"></label>
+                    <label class="px-3 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-semibold cursor-pointer">Nạp file (.txt/.html)<input type="file" accept=".txt,.html,.htm,.docx" onchange="importContractTemplateFromFile(event)" class="hidden"></label>
                     ${curObj && !curObj.isBuiltIn ? `<button type="button" onclick="deleteCustomContractTemplate('${curObj.key}')" class="px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs font-semibold">Xóa mẫu</button>` : ''}
                     <button type="button" onclick="saveContractTemplate()" class="px-4 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold shadow">Lưu mẫu</button>
                 </div>
@@ -2537,10 +2582,10 @@ function renderContractTemplateView(container) {
 }
 
 function insertPlaceholder(ph) { const ed = document.getElementById("contract-tpl-editor"); if (ed) { ed.focus(); document.execCommand("insertText", false, ph); } }
-function saveContractTemplate() { const ed = document.getElementById("contract-tpl-editor"); if (ed) { appState.contractTemplates[currentContractTplTab].body = ed.innerHTML; saveState(); showToast("Đã lưu mẫu hợp đồng!"); } }
+function saveContractTemplate() { if(!isCompanyProfileUnlocked)return; const ed = document.getElementById("contract-tpl-editor"); if (ed) { appState.contractTemplates[currentContractTplTab].body = ed.innerHTML; saveState(); showToast("Đã lưu mẫu hợp đồng!"); } }
 
 /* 1.3 QUOTATION TEMPLATES */
-function openAddCustomQuoteTemplate() {
+function openAddCustomQuoteTemplate() { if(!isCompanyProfileUnlocked)return;
     const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
     modal.innerHTML = `
         <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">+ Thêm Bộ Mẫu Báo Giá Riêng</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
@@ -2567,7 +2612,7 @@ function parseQuoteRowsFromText(rawText) {
     return rows;
 }
 
-function submitNewCustomQuoteTemplate() {
+function submitNewCustomQuoteTemplate() { if(!isCompanyProfileUnlocked)return;
     const label = document.getElementById("new_qtpl_label").value.trim(); if (!label) return;
     const desc = document.getElementById("new_qtpl_desc").value.trim();
     const fileInput = document.getElementById("new_qtpl_file");
@@ -2589,7 +2634,7 @@ function submitNewCustomQuoteTemplate() {
     }
 }
 
-function importRowsIntoTemplate(templateKey, event) {
+function importRowsIntoTemplate(templateKey, event) { if(!isCompanyProfileUnlocked)return;
     const file = event.target.files[0]; if (!file) return;
     const reader = new FileReader();
     reader.onload = e => {
@@ -2605,7 +2650,7 @@ function importRowsIntoTemplate(templateKey, event) {
     event.target.value = "";
 }
 
-function deleteCustomQuoteTemplate(key) {
+function deleteCustomQuoteTemplate(key) { if(!isCompanyProfileUnlocked)return;
     appState.settings.customQuoteTemplates = (appState.settings.customQuoteTemplates || []).filter(i => i.key !== key);
     delete appState.templates[key];
     appState.activeView = "tpl_construction";
@@ -2640,7 +2685,7 @@ function renderTemplateEditorView(container, templateKey, title) {
 }
 
 function tplSwitchSheet(k, idx) { appState.templateEditorState[k].sheetIdx = idx; renderMainWorkspace(); }
-function tplAddSheet(k) {
+function tplAddSheet(k) { if(!isCompanyProfileUnlocked)return;
     const sheets = appState.templates[k];
     const name = prompt("Tên Sheet mẫu mới:", `SHEET MẪU ${sheets.length + 1}`);
     if (!name) return;
@@ -2648,8 +2693,8 @@ function tplAddSheet(k) {
     appState.templateEditorState[k].sheetIdx = sheets.length - 1;
     saveState(); renderMainWorkspace();
 }
-function tplDeleteSheet(k, idx) { const sheets = appState.templates[k]; if (sheets.length <= 1) return; sheets.splice(idx, 1); appState.templateEditorState[k].sheetIdx = 0; saveState(); renderMainWorkspace(); }
-function tplAddRow(k, rowType) {
+function tplDeleteSheet(k, idx) { if(!isCompanyProfileUnlocked)return; const sheets = appState.templates[k]; if (sheets.length <= 1) return; sheets.splice(idx, 1); appState.templateEditorState[k].sheetIdx = 0; saveState(); renderMainWorkspace(); }
+function tplAddRow(k, rowType) { if(!isCompanyProfileUnlocked)return;
     const sheet = appState.templates[k][appState.templateEditorState[k].sheetIdx];
     sheet.rows.push({ id: uid("r"), type: rowType, stt: "", name: rowType === "floor" ? "TẦNG / KHU VỰC MỚI" : (rowType === "acc" ? "Phụ kiện đi kèm" : "Hạng mục mới"), spec: "", d: "", r: "", c: "", qty: rowType === "floor" ? "" : 1, unit: rowType === "floor" ? "" : (rowType === "acc" ? "Chiếc" : "m2"), price: rowType === "floor" ? "" : 0, note: "" });
     reindexSheetSTT(sheet); saveState(); renderMainWorkspace();
@@ -2716,7 +2761,7 @@ function renderQuotationTableHTML(sheet, ctx) {
     }).join("");
 
     return `
-        <table class="w-full border-collapse border border-[#A8927B]">
+<table class="quoteGrid w-full border-collapse border border-[#A8927B]"><colgroup>${[4,16,14,5,5,5,6,6,10,12,10,7].map((n,i)=>`<col class="col${i}" style="width:${n}%">`).join('')}</colgroup>
             <thead>
                 <tr class="bg-[#FFFF00] text-[#111111] text-[11px] font-bold tracking-tight">
                     <th rowspan="2" class="border border-[#333333] py-2 px-1.5 w-10 text-center align-middle">STT</th>
@@ -2741,8 +2786,8 @@ function renderQuotationTableHTML(sheet, ctx) {
             <tfoot>
                 <tr class="bg-[#F3ECE2] border-t-2 border-[#7C3A06] font-bold text-xs text-[#4A2203]">
                     <td colspan="9" class="border-r border-[#B9A793] py-2 px-3 text-right uppercase">Cộng giá trị bảng (${escapeHtml(sheet.name)}):</td>
-                    <td class="border-r border-[#B9A793] py-2 px-2 text-right text-sm text-[#7C3A06]">${formatMoney(sheetTotal)} đ</td>
-                    <td class="border-r border-[#B9A793]"></td>
+                    <td colspan="2" class="border-r border-[#B9A793] py-2 px-2 text-right text-sm text-[#7C3A06]">${formatMoney(sheetTotal)} đ</td>
+
                     <td class="no-print"></td>
                 </tr>
             </tfoot>
@@ -2771,7 +2816,7 @@ function getTargetSheet(mode, templateKey) {
     return ver.sheets[proj.activeSheetIndex] || ver.sheets[0];
 }
 
-function updateCell(mode, templateKey, rowIndex, field, rawVal) {
+function updateCell(mode, templateKey, rowIndex, field, rawVal) { if(mode==="template"&&!isCompanyProfileUnlocked)return;
     const sheet = getTargetSheet(mode, templateKey);
     if (!sheet || !sheet.rows[rowIndex]) return;
     const row = sheet.rows[rowIndex];
@@ -2782,7 +2827,7 @@ function updateCell(mode, templateKey, rowIndex, field, rawVal) {
     saveState(); renderMainWorkspace(); if (mode === "project") renderSidebar();
 }
 
-function handleRowAction(mode, templateKey, rowIndex, action) {
+function handleRowAction(mode, templateKey, rowIndex, action) { if(mode==="template"&&!isCompanyProfileUnlocked)return;
     const sheet = getTargetSheet(mode, templateKey);
     if (!sheet) return;
     const createBlankRow = (type) => ({ id: uid("r"), type, stt: "", name: type === "acc" ? "Phụ kiện đi kèm" : "Hạng mục mới", spec: "", d: "", r: "", c: "", qty: 1, unit: type === "acc" ? "Chiếc" : "m2", price: 0, note: "" });
@@ -2822,7 +2867,7 @@ function renderProjectQuoteView(container, breadcrumb, actions, bottomBar) {
         bottomBar.classList.add("flex");
         bottomBar.innerHTML = `
             <div class="flex items-center gap-1.5 overflow-x-auto py-0.5 flex-1">
-                <span class="text-[11px] font-bold text-[#5C2B04] shrink-0 mr-1">Sheet:</span>
+                <span class="text-[11px] font-bold text-[#5C2B04] shrink-0 mr-1">Bảng:</span>
                 ${activeVer.sheets.map((sh, idx) => `
                     <div class="flex items-center rounded-lg overflow-hidden border shrink-0 ${idx === proj.activeSheetIndex ? 'border-[#7C3A06] bg-[#7C3A06] text-white' : 'border-[#C9B9A6] bg-white text-[#4A2203]'}">
                         <button type="button" onclick="projSwitchSheet(${idx})" class="px-2.5 py-1 text-xs font-bold">${escapeHtml(sh.name)} (${formatMoney(getSheetSubtotal(sh))}đ)</button>
@@ -2830,7 +2875,7 @@ function renderProjectQuoteView(container, breadcrumb, actions, bottomBar) {
                     </div>
                 `).join("")}
             </div>
-            <button type="button" onclick="projAddSheetModal()" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] hover:bg-[#5E2B04] text-white text-xs font-bold shrink-0 shadow-sm">+ Thêm hạng mục lớn (Sheet)</button>
+            <button type="button" onclick="projAddSheetModal()" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] hover:bg-[#5E2B04] text-white text-xs font-bold shrink-0 shadow-sm">+ Thêm hạng mục lớn</button>
         `;
     }
 
@@ -2863,46 +2908,50 @@ function renderProjectQuoteView(container, breadcrumb, actions, bottomBar) {
                 </div>
             </div>
 
-            <div class="a4-sheet">
-                <div class="flex items-start justify-between border-b border-[#B9A793] pb-3 mb-3 gap-4">
-                    <div class="flex items-center gap-3">
-                        ${logoHtml}
-                    </div>
-                    <div class="text-right text-[11px] text-[#2D1F14] leading-snug">
-                        <div class="font-extrabold text-xs text-[#4A2203] uppercase">${escapeHtml(comp.fullName)}</div>
-                        <div>Địa chỉ VP: ${escapeHtml(comp.address)}</div>
-                        <div>Mã số thuế: ${escapeHtml(comp.taxCode)}</div>
-                        <div>Hotline: ${escapeHtml(comp.phone)}</div>
-                    </div>
-                </div>
+<div class="a4-sheet quotation">
+<div class="brandLine"><div>${logoHtml}<strong>NỘI THẤT GAII.C<br><i>Nâng cao giá trị cuộc sống</i></strong></div>
+<div><b>${escapeHtml(comp.fullName)}</b><br>Địa chỉ VP : ${escapeHtml(comp.address===DEFAULT_COMPANY.address?"A28 - TT7 - KĐT Văn Quán, Hà Đông, Hà Nội":comp.address)}<br>Mã số thuế: ${escapeHtml(comp.taxCode)}<br>Hotline: ${escapeHtml(comp.phone===DEFAULT_COMPANY.phone?"0912.986.590 - 0898.186.590":comp.phone)}</div></div>
+<div style="text-align:center;margin:18px 0"><h1 style="font-size:21px;font-weight:bold">${quoteTitle(activeSheet.name)}</h1><i>(Kèm theo hợp đồng số: ${escapeHtml(proj.contractNumber || "...")})</i></div>
+<i>Kính gửi quý khách hàng!</i>
+<div class="clientLines">${['Khách hàng','Điện thoại','Công trình','Hạng mục','Địa chỉ thi công'].map((label,i)=>`<b>${label}</b><span>:</span><span>${escapeHtml([toUpperClientName(proj.clientName),proj.clientPhone,proj.name,activeSheet.name,proj.clientAddress][i]||'—')}</span>`).join('')}</div>
 
-                <div class="text-center mb-3">
-                    <div class="text-base font-extrabold text-[#2D1F14] uppercase tracking-wide">
-                        BẢNG BÁO GIÁ ${activeVer.noteTag ? `- ${escapeHtml(activeVer.noteTag.toUpperCase())}` : ''}
-                    </div>
-                    <div class="text-[11px] italic text-gray-600">(Kèm theo hợp đồng số: ${escapeHtml(proj.contractNumber || "...")} • ${escapeHtml(activeVer.name)})</div>
-                </div>
 
-                <div class="text-xs space-y-1 mb-4 bg-[#FAF7F2] p-3 rounded border border-[#E2D6C5]">
-                    <div class="italic text-[#4A2203] mb-1">Kính gửi quý khách hàng!</div>
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1">
-                        <div><b>Khách hàng:</b> ${escapeHtml(toUpperClientName(proj.clientName || "—"))}</div>
-                        <div><b>Điện thoại:</b> ${escapeHtml(proj.clientPhone || "—")}</div>
-                        <div><b>Công trình:</b> ${escapeHtml(toTitleCaseVN(proj.name))}</div>
-                        <div><b>Hạng mục:</b> ${escapeHtml(activeSheet.name)}</div>
-                        <div class="md:col-span-2"><b>Địa chỉ thi công:</b> ${escapeHtml(toTitleCaseVN(proj.clientAddress || "—"))}</div>
-                    </div>
-                </div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
                 ${renderQuotationTableHTML(activeSheet, { mode: "project" })}
 
-                <div class="mt-4 flex flex-col md:flex-row justify-between gap-6 items-start">
-                    <div class="flex-1 text-[11px] text-gray-700 whitespace-pre-line leading-relaxed">
-                        ${escapeHtml(comp.quoteNote)}
-                    </div>
-                    <div class="w-full md:w-96 bg-[#FAF7F2] border border-[#D4C5B4] rounded-lg p-3 text-xs space-y-2">
+<div class="totals"><div class="w-full bg-[#FAF7F2] border p-3 space-y-2">
+
+
+
+
                         <div class="flex justify-between">
-                            <span>Tổng cộng các bảng (${activeVer.sheets.length} sheet):</span>
+                            <span>Tổng cộng các bảng (${activeVer.sheets.length} bảng):</span>
                             <b>${formatMoney(fin.subtotal)} đ</b>
                         </div>
                         <div class="flex items-center justify-between gap-1.5">
@@ -2923,7 +2972,8 @@ function renderProjectQuoteView(container, breadcrumb, actions, bottomBar) {
                         </div>
                         <div class="text-[11px] italic text-gray-600 pt-1">Bằng chữ: ${numberToVietnameseWords(fin.grandTotal)}</div>
                     </div>
-                </div>
+</div><div style="white-space:pre-line;margin:12px 0">${escapeHtml(comp.quoteNote)}</div>
+<div class="signatures"><b>KHÁCH HÀNG</b><b>${escapeHtml(comp.fullName)}</b></div>
             </div>
         </div>`;
 }
@@ -3012,7 +3062,7 @@ function projAddSheetModal() {
     const allTpls = getAllQuoteTemplateKeys();
     const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
     modal.innerHTML = `
-        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">+ Thêm Hạng Mục Lớn (Sheet) Vào Báo Giá</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
+        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">+ Thêm Hạng Mục Lớn Vào Báo Giá</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
         <form onsubmit="event.preventDefault(); confirmProjAddSheet();" class="p-5 space-y-3.5 text-sm">
             <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên Sheet mới *</label><input type="text" id="new_proj_sheet_name" required placeholder="VD: THIẾT BỊ BẾP, PHỤ KIỆN..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
             <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp sẵn dữ liệu từ bộ mẫu</label>
@@ -3270,7 +3320,7 @@ function renderDepositStageOptionsHtml(selectedVal = "L1") {
     const stages = ["L1", "L2", "L3", "L4", "L5"];
     const cur = String(selectedVal || "L1").trim();
     return `
-        ${stages.map(st => `<option value="${st}" ${cur === st ? 'selected' : ''}>${st}</option>`).join("")}
+        ${stages.map(st => `<option value="${st}" ${cur === st ? 'selected' : ''}>Lần ${st.slice(1)}</option>`).join("")}
         ${cur && !stages.includes(cur) ? `<option value="${escapeHtml(cur)}" selected>${escapeHtml(cur)}</option>` : ''}
     `;
 }
@@ -3373,7 +3423,7 @@ function openNewProjectModal() {
                 <label class="block text-xs font-bold text-[#5C2B04] mb-1">Số hợp đồng</label>
                 <div class="flex items-center gap-1.5">
                     <input type="text" id="np_contractNumber" value="${escapeHtml(nextContractNum)}" disabled class="flex-1 border border-[#C9B9A6] rounded-lg px-2.5 py-2 text-xs font-semibold">
-                    <button type="button" onclick="toggleFieldLock('np_contractNumber')" class="px-2.5 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-bold text-[#6E3508]">...</button>
+                    <button type="button" onclick="toggleFieldLock('np_contractNumber')" class="px-2.5 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-bold text-[#6E3508]">Mở khóa</button>
                 </div>
             </div>
 
@@ -3434,7 +3484,7 @@ function openNewProjectModal() {
                 <div>
                     <label class="block text-xs font-bold text-[#5C2B04] mb-1">Tiến trình</label>
                     <select id="np_processStatus" onchange="syncHandoverByProcess('np_processStatus', 'np_handover_wrap', 'np_handoverNote')" class="w-full border border-[#C9B9A6] rounded-lg px-2 py-2 bg-white text-xs font-semibold">
-                        <option value="Đang thi công">Đang thi công</option>
+                        <option value="Đang thi công">Đang thi công</option><option>Đang lên hợp đồng</option>
                         <option value="Đang báo giá">Đang báo giá</option>
                         <option value="Đang chờ">Đang chờ</option>
                         <option value="Đang hoàn công">Đang hoàn công</option>
@@ -3470,7 +3520,7 @@ function openNewProjectModal() {
             </div>
         </form>`;
     backdrop.classList.remove("hidden");
-    backdrop.classList.add("flex");
+    backdrop.classList.add("flex"); arrange('np')
 }
 
 function submitNewProject() {
@@ -3533,7 +3583,7 @@ function submitNewProject() {
         contractViewOverride: null,
         transactions: []
     };
-    appState.projects.unshift(newProj);
+    appState.projects.unshift(newProj);finishStage(newProj);
     appState.activeProjectId = newProj.id;
     appState.expandedProjects[newProj.id] = true;
     appState.activeView = "project_quote";
@@ -3573,7 +3623,7 @@ function openEditProjectModal(projectId) {
                 <label class="block text-xs font-bold text-[#5C2B04] mb-1">Số hợp đồng</label>
                 <div class="flex items-center gap-1.5">
                     <input type="text" id="ep_contractNumber" value="${escapeHtml(p.contractNumber || '')}" disabled class="flex-1 border border-[#C9B9A6] rounded-lg px-2.5 py-2 text-xs font-semibold">
-                    <button type="button" onclick="toggleFieldLock('ep_contractNumber')" class="px-2.5 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-bold text-[#6E3508]">...</button>
+                    <button type="button" onclick="toggleFieldLock('ep_contractNumber')" class="px-2.5 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-bold text-[#6E3508]">Mở khóa</button>
                 </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -3625,7 +3675,7 @@ function openEditProjectModal(projectId) {
                 <div>
                     <label class="block text-xs font-bold text-[#5C2B04] mb-1">Tiến trình</label>
                     <select id="ep_processStatus" onchange="syncHandoverByProcess('ep_processStatus', 'ep_handover_wrap', 'ep_handoverNote')" class="w-full border border-[#C9B9A6] rounded-lg px-2 py-2 bg-white text-xs font-semibold">
-                        ${["Đang thi công", "Đang báo giá", "Đang chờ", "Đang hoàn công"].map(st => `<option value="${st}" ${curProcess === st ? 'selected' : ''}>${st}</option>`).join("")}
+                        ${["Đang lên hợp đồng","Đang thi công", "Đang báo giá", "Đang chờ", "Đang hoàn công"].map(st => `<option value="${st}" ${curProcess === st ? 'selected' : ''}>${st}</option>`).join("")}
                     </select>
                 </div>
                 <div>
@@ -3645,7 +3695,7 @@ function openEditProjectModal(projectId) {
             </div>
             <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Lưu thay đổi</button></div>
         </form>`;
-    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex"); arrange('ep',p)
 }
 
 function submitEditProject(projectId) {
@@ -3668,7 +3718,7 @@ function submitEditProject(projectId) {
     p.progressPercent = Math.max(0, Math.min(100, parseNum(document.getElementById("ep_progressPercent")?.value ?? 0)));
     p.handoverNote = (document.getElementById("ep_handoverNote")?.value || "").trim();
     p.yeuTam = (document.getElementById("ep_yeuTam")?.value || "").trim();
-    saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
+    finishStage(p);    saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
     showToast("Đã cập nhật thông tin công trình!");
 }
 
@@ -3676,7 +3726,7 @@ function submitEditProject(projectId) {
 function renderFinanceOverviewView(container) {
     let totalContract = 0, totalIncome = 0, totalExpense = 0;
     const rows = appState.projects.map(p => {
-        const fin = getVersionFinancials(p, p.versions[p.activeVersionIndex] || p.versions[0]);
+    const fin={grandTotal:stageList(p).reduce((sum,x)=>sum+getVersionFinancials(x,x.versions[x.activeVersionIndex]||x.versions[0]).grandTotal,0)};
         const inc = (p.transactions || []).filter(t => t.type === "income").reduce((s, t) => s + parseNum(t.amount), 0);
         const exp = (p.transactions || []).filter(t => t.type === "expense").reduce((s, t) => s + parseNum(t.amount), 0);
         totalContract += fin.grandTotal; totalIncome += inc; totalExpense += exp;
@@ -3824,10 +3874,10 @@ function saveQuickBackupGmail() {
     backupToEmail();
 }
 
-function exportBackupJSON() {
+async function exportBackupJSON(){await persist();if(failed)return;
     const dateStr = new Date().toISOString().slice(0, 10);
     const filename = `GaiiC_Backup_${dateStr}.json`;
-    const blob = new Blob([JSON.stringify(appState, null, 2)], { type: "application/json" });
+    const blob = new Blob([localStorage.getItem(STORAGE_KEY)||JSON.stringify(appState)],{type:"application/json"});
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = filename;
@@ -3836,13 +3886,13 @@ function exportBackupJSON() {
     return filename;
 }
 
-function backupToEmail() {
-    const filename = exportBackupJSON();
+async function backupToEmail(){
+const filename=await exportBackupJSON();if(!filename)return;
     const dateStr = new Date().toLocaleDateString("vi-VN");
     const targetMail = appState.company.backupGmail || appState.company.email || "";
     const toEmail = encodeURIComponent(targetMail);
     const subject = encodeURIComponent(`[Sao lưu GaiiC Studio] Dữ liệu ngày ${dateStr} (${appState.projects.length} công trình)`);
-    const summaryLines = appState.projects.map((p, i) => {
+    const summaryLines = appState.projects.filter(p=>!projectKeys.has(p.id)).map((p, i) => {
         const fin = getVersionFinancials(p, p.versions[p.activeVersionIndex] || p.versions[0]);
         return `${i + 1}. ${p.name} (${p.clientName || "Khách lẻ"}) - Giá trị: ${formatMoney(fin.grandTotal)} đ`;
     }).join("\n");
@@ -3850,29 +3900,286 @@ function backupToEmail() {
     window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${toEmail}&su=${subject}&body=${body}`, "_blank");
 }
 
-function importBackupJSON(event) {
-    const file = event.target.files[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = e => {
-        try {
-            const parsed = JSON.parse(e.target.result);
-            if (parsed && parsed.projects) {
-                appState = { ...appState, ...parsed };
-                ensureBuiltInQuoteTemplates();
-                saveState(); renderSidebar(); renderMainWorkspace();
-                showToast("Đã khôi phục dữ liệu từ file sao lưu!");
-            } else { showToast("File không đúng định dạng sao lưu GaiiC!", "error"); }
-        } catch (err) { showToast("Lỗi đọc file sao lưu!", "error"); }
-    };
-    reader.readAsText(file, "UTF-8");
-    event.target.value = "";
+
+const by=id=>document.getElementById(id)
+function quoteTitle(name){
+ const t=(name||'').toUpperCase().replace(/^(BẢNG )?BÁO GIÁ\s*/,'')
+ return 'BÁO GIÁ '+escapeHtml(t==='NỘI THẤT'?'THI CÔNG NỘI THẤT':t)
+}
+function menuList(items,view){
+ return items.map((item,i)=>`<button class="menuEntry" onclick="selectTemplate('${view}',${i})">${escapeHtml(item.label)}</button>`).join('')+
+ (view==='contract_template'&&isCompanyProfileUnlocked?'<button class="menuEntry" onclick="openAddCustomContractTemplate()">+ Tải lên / Thêm mẫu hợp đồng</button>':'')
+}
+function selectTemplate(view,i){
+ if(view==='other_docs'){activeOtherDocKey=OTHER_DOCS_LIST[i].key;otherDocBindProjectId=null}
+ else currentContractTplTab=getAllContractTypes()[i].key
+ switchGlobalView(view)
+}
+const stageFields='parentNumber contractType contractNumber buildingType hasVat vatPercent depositLabel depositPercent processStatus progressPercent handoverNote versions activeVersionIndex activeSheetIndex contractHtml contractCustomized contractViewOverride stageKind'.split(' ')
+function takeStage(p){return Object.fromEntries(stageFields.map(k=>[k,p[k]]))}
+function stageName(p){return p.stageKind==='appendix'?'Phụ lục hợp đồng':getAllContractTypes().find(c=>c.key===p.contractType)?.label||'Hợp đồng'}
+function stageList(p){const list=[...(p.stages||[])];list[p.stageIndex||0]=takeStage(p);return list}
+function changeStage(i){
+ const p=getActiveProject(),list=stageList(p)
+ if(!list[i])return
+ Object.assign(p,list[i]);list[i]=null;p.stages=list;p.stageIndex=i
+ switchGlobalView('project_quote',p.id)
+}
+function finishStage(p){
+ const action=by('stageAction')?.value
+ if(!action)return
+ if(action==='quote'){
+ const v=structuredClone(p.versions[p.activeVersionIndex])
+ Object.assign(v,{id:uid('ver'),name:'Báo giá lần '+(p.versions.length+1),status:'draft',createdAt:new Date().toISOString().slice(0,10)})
+ p.versions.push(v);p.activeVersionIndex=p.versions.length-1;p.activeSheetIndex=0
+ }else{
+ const list=stageList(p),a=action==='appendix'
+ p.stageIndex=list.length;p.stages=[...list,null]
+ const type=a?p.contractType:by('nextType').value
+ const sheets=a?structuredClone(p.versions[p.activeVersionIndex].sheets):structuredClone(appState.templates[by('nextQuote').value]||appState.templates.construction)
+ Object.assign(p,{stageKind:action,contractType:type,parentNumber:p.contractNumber,contractNumber:a?p.contractNumber+'-PL'+(1+list.filter(x=>x.stageKind==='appendix').length):getNextProjectContractNumber(type),contractHtml:'',contractCustomized:false,contractViewOverride:null,activeSheetIndex:0,activeVersionIndex:0,processStatus:type==='thiet_ke'?'Đang lên hợp đồng':'Đang báo giá',progressPercent:0,handoverNote:'',versions:[{id:uid('ver'),name:'Báo giá lần 1',status:'draft',sheets,hasVatOverride:null,discount:0,discountPercent:0,discountNote:'',createdAt:new Date().toISOString().slice(0,10)}]})
+ }
+ appState.activeProjectId=p.id;appState.activeView='project_quote'
+}
+function arrange(prefix,p){
+ const field=k=>by(prefix+'_'+k),form=field('name').form
+ const grid=document.createElement('div');grid.className='formGrid'
+ function add(k,size='',label=''){
+ const e=field(k);if(!e)return
+ let d=e.parentElement
+ while(!d.querySelector('label')&&d!==form)d=d.parentElement
+ if(d===form)throw Error(k)
+ if(label)d.querySelector('label').textContent=label
+ d.classList.remove('md:col-span-2','col-span-2');if(size)d.classList.add(size)
+ grid.append(d)
+ }
+ function heading(t){const e=document.createElement('div');e.className='full formTitle';e.textContent=t;grid.append(e)}
+ heading('1. Thông tin chung')
+ for(const k of ['name','contractNumber','clientName','clientPhone'])add(k)
+ add('addrCity','full');add('yeuTam','full')
+ heading('2. Thông tin hợp đồng lần '+((p?.stageIndex||0)+1))
+ add('contractType','smallField');add('buildingType','smallField');add('hasVat','smallField','Thuế giá trị gia tăng (VAT)');add('vatPercent','smallField','Phần trăm VAT')
+ add('depositLabel','','Lần tạm ứng');add('depositPercent','','Phần trăm tạm ứng')
+ add('processStatus');add('progressPercent','','Tiến độ hoàn thành (%)');add('handoverNote');add('quoteTpl')
+ const footer=form.lastElementChild
+ form.replaceChildren(grid,footer)
+ field('contractType').addEventListener('change',()=>{if(field('contractType').value==='thiet_ke'){field('processStatus').value='Đang lên hợp đồng';field('processStatus').dispatchEvent(new Event('change'));if(field('quoteTpl'))field('quoteTpl').value='design'}})
+ grid.insertAdjacentHTML('beforeend',`<div class="full"><div class="stages"><input type="hidden" id="stageAction">${['Thêm báo giá','Thêm hợp đồng','Thêm phụ lục hợp đồng'].map((t,i)=>`<button type="button" onclick="chooseStage(this,'${['quote','contract','appendix'][i]}')">+ ${t}</button>`).join('')}</div><div id="nextFields" hidden>Loại hợp đồng mới <select id="nextType">${field('contractType').innerHTML}</select> Mẫu báo giá <select id="nextQuote">${getAllQuoteTemplateKeys().map(x=>`<option value="${x.key}">${escapeHtml(x.label)}</option>`).join('')}</select></div><small id="stageHint"></small></div>`)
+ by('nextType').value='thi_cong';by('nextType').onchange=()=>by('nextQuote').value=by('nextType').value==='thiet_ke'?'design':'construction'
+}
+function chooseStage(b,k){
+ const v=by('stageAction');v.value=v.value===k?'':k
+ b.parentNode.querySelectorAll('button').forEach(x=>x.classList.toggle('active',x===b&&!!v.value))
+ by('nextFields').hidden=v.value!=='contract'
+ by('stageHint').textContent=v.value?'Khi lưu, phần mềm sẽ giữ bản hiện tại và tạo thêm '+b.textContent.slice(2).toLowerCase()+(k==='contract'?'.':' từ báo giá hiện tại.'):''
+}
+function decorate(){
+ const main=by('workspace'),view=appState.activeView,p=getActiveProject()
+ if(view==='other_docs'&&['giay_de_nghi_tam_ung','bien_ban_nghiem_thu','bien_ban_thanh_ly','mau_ds_uy_quyen_cong_nhan'].includes(activeOtherDocKey)&&!appState.settings.otherDocs?.[activeOtherDocKey])main.insertAdjacentHTML('afterbegin','<div class="no-print bg-red-50">Mẫu dự thảo theo mô tả. Cần đối chiếu bản gốc trước khi ký.</div>')
+ if(!isCompanyProfileUnlocked&&/^(company_info|contract_template|other_docs|tpl_)/.test(view)){
+ for(const e of document.querySelectorAll('#workspace input,#workspace textarea,#workspace select,#workspace button,#topbar-actions button,#workspace [contenteditable]')){
+ if(/^(switchContractTplTab|switchOtherDocTab|applyProjectToOtherDoc|tplSwitchSheet|printCurrentA4Document|openAdminUnlockCompanyModal)/.test(e.getAttribute('onclick')||e.getAttribute('onchange')||''))continue
+ if(e.hasAttribute('contenteditable'))e.contentEditable='false'
+ else if(e.tagName==='BUTTON')e.hidden=true
+ else e.disabled=true
+ e.removeAttribute('oncontextmenu')
+ }
+ }
+ if(p&&/^project_(quote|contract)$/.test(view)&&!by('stageBar')){
+ main.insertAdjacentHTML('afterbegin',`<div class="stages no-print" id="stageBar">${stageList(p).map((s,i)=>`<button class="${i===(p.stageIndex||0)?'active':''}" onclick="changeStage(${i})">${i+1}. ${escapeHtml(stageName(s))} · ${escapeHtml(s.contractNumber||'')}</button>`).join('')}<button onclick="openEditProjectModal(getActiveProject().id)">Sửa / Thêm hợp đồng</button><button onclick="projectLock()">${projectKeys.has(p.id)?'Khóa lại':'Đặt mật khẩu'}</button></div>`)
+ by('topbar-actions').insertAdjacentHTML('afterbegin','<button class="utility" onclick="shareDoc()">Chia sẻ</button>')
+ }
+ main.querySelectorAll('.quoteGrid textarea').forEach(e=>autoGrowTextarea(e))
+ for(const e of main.querySelectorAll('.quotation input')){if(e.nextElementSibling?.classList.contains('printValue'))continue;
+ const span=document.createElement('span');span.className='printValue';span.textContent=e.value;e.after(span)
+ }
+ fitMoney()
+}
+function fitMoney(){
+ for(const e of document.querySelectorAll('.quoteGrid td[title],.quoteGrid input,.quoteGrid tfoot td[colspan="2"]')){
+ if(!e.clientWidth)continue
+ let size=Number.parseFloat(getComputedStyle(e).fontSize)
+ while(e.scrollWidth>e.clientWidth+1&&size>8)e.style.setProperty('font-size',(size-=.5)+'px','important')
+ }
+}
+window.addEventListener('beforeprint',fitMoney)
+window.addEventListener('resize',fitMoney)
+function bindDoc(html,p){
+ const map={TEN_CONG_TRINH:p.name,TEN_KHACH_HANG:p.clientName,DIA_CHI_CONG_TRINH:p.clientAddress,SO_HOP_DONG:p.contractNumber}
+ return html.replace(/\{\{(TEN_CONG_TRINH|TEN_KHACH_HANG|DIA_CHI_CONG_TRINH|SO_HOP_DONG)\}\}/g,(_,k)=>escapeHtml(map[k]||'…'))
+}
+function docDetail(k,p,c){
+ const f=p?getVersionFinancials(p,p.versions[p.activeVersionIndex]):null
+ const amt=n=>f?formatMoney(n)+' đồng':'…………………… đồng'
+ const bank=`<p>Đơn vị thụ hưởng: ${escapeHtml(c.fullName)}<br>Mã số thuế: ${escapeHtml(c.taxCode)}<br>Tài khoản: ${escapeHtml(c.bankAccount)} tại Techcombank</p>`
+ const table=cols=>`<table style="width:100%;border-collapse:collapse;margin:14px 0"><tr>${cols.map(t=>`<th style="border:1px solid;padding:5px">${t}</th>`).join('')}</tr>${Array.from({length:6},(_,i)=>'<tr>'+cols.map((_,j)=>'<td style="border:1px solid;height:34px">'+(j?'':i+1)+'</td>').join('')+'</tr>').join('')}</table>`
+ if(k==='giay_de_nghi_tam_ung')return `<p>Đề nghị Quý khách hàng tạm ứng lần … theo hợp đồng nêu trên, số tiền ${amt(f?.depositAmount)}.</p><p>Bằng chữ: ${f?numberToVietnameseWords(f.depositAmount):'……………………'}.</p>${bank}`
+ if(k==='bien_ban_thanh_ly')return `<p><b>Điều 1. Nghiệm thu và bàn giao</b><br>Khối lượng đã bàn giao theo biên bản ngày …/…/…… gồm …………………………</p><p><b>Điều 2. Giá trị thanh lý</b><br>Giá trị trước thuế: ${amt(f?.afterDiscount)}<br>Thuế giá trị gia tăng (${f?f.vatPercent:8}%): ${amt(f?.vatAmount)}<br>Giá trị sau thuế: ${amt(f?.grandTotal)}<br>Đã thanh toán: ……………… Còn phải chuyển khoản: ………………</p>${bank}<p><b>Điều 3. Cam kết</b><br>Hai bên thống nhất thanh lý hợp đồng sau khi hoàn tất các nghĩa vụ nêu trên. Biên bản lập thành 02 bản, mỗi bên giữ 01 bản.</p>`
+ if(k==='bien_ban_nghiem_thu')return table(['Số thứ tự','Hạng mục','Đơn vị','Theo hợp đồng','Thực hiện','Kết quả'])+'<p>Kết luận và yêu cầu khắc phục: ………………………</p>'
+ if(k==='mau_ds_uy_quyen_cong_nhan')return '<p>Danh sách người được ủy quyền vào công trình thi công từ ngày … đến ngày …</p>'+table(['Số thứ tự','Họ và tên','Ngày sinh','Số căn cước','Công việc','Chữ ký'])
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    loadState();
-    renderSidebar();
-    renderMainWorkspace();
-});
+async function wordText(file){
+ const a=new Uint8Array(await file.arrayBuffer()),d=new DataView(a.buffer)
+ const u=i=>d.getUint16(i,true),v=i=>d.getUint32(i,true),str=b=>new TextDecoder().decode(b)
+ let i=a.length-22;while(i>=0&&v(i)!==0x06054b50)i--
+ for(let j=v(i+16);v(j)===0x02014b50;j+=46+u(j+28)+u(j+30)+u(j+32)){
+ if(str(a.slice(j+46,j+46+u(j+28)))!=='word/document.xml')continue
+ if(v(j+24)>12000000)throw Error()
+ const off=v(j+42),start=off+30+u(off+26)+u(off+28),b=a.slice(start,start+v(j+20))
+ const xml=u(j+10)===0?str(b):await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()
+ const doc=new DOMParser().parseFromString(xml,'application/xml')
+ const text=Array.from(doc.getElementsByTagNameNS('*','p'),p=>'<p>'+escapeHtml(p.textContent)+'</p>').join('')
+ if(text)return text
+ }throw Error()
+}
+function promptSecret(label,create=false){
+ return new Promise(resolve=>{
+ const d=document.createElement('dialog')
+ d.innerHTML=`<form method="dialog"><h3>${escapeHtml(label)}</h3>${create?'Từ 8 ký tự. Hãy lưu mật khẩu ở nơi riêng, không thể khôi phục nếu quên.':''}<input type="password" autocomplete="off" required autofocus>${create?'<input type="password" placeholder="Nhập lại mật khẩu" required>':''}<button class="primary" value="ok">Xác nhận</button><button formnovalidate value="cancel">Hủy</button></form>`
+ const [a,b]=d.querySelectorAll('input')
+ d.querySelector('form').onsubmit=e=>{if(create&&e.submitter.value==='ok'&&(a.value.length<8||a.value!==b.value)){e.preventDefault();alert('Cần nhập trùng khớp và đủ 8 ký tự.')}}
+ d.onclose=()=>{resolve(d.returnValue==='ok'?a.value:null);d.remove()}
+ document.body.append(d);d.showModal()
+ })
+}
+function b64(data){let s='';const a=new Uint8Array(data);for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)}
+function bytes(s){return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+async function keyFor(pass,salt=b64(crypto.getRandomValues(new Uint8Array(16)))){
+ const seed=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey'])
+ const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:bytes(salt),iterations:600000},seed,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+ return {key,salt}
+}
+async function seal(text,{key,salt}){
+ const iv=crypto.getRandomValues(new Uint8Array(12))
+ return {salt,iv:b64(iv),cipher:b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(text)))}
+}
+async function unseal(o,k){return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(o.iv)},k.key,bytes(o.cipher)))}
+let initialData,systemKey,pending=Promise.resolve(),busy=0,failed=false,ready=false
+const projectKeys=new Map()
+function adminConfigured(){return appState.adminProof||appState.company.adminPassword}
+async function changeAdmin(pass){
+ if(pass.length<8){alert('Mật khẩu cần ít nhất 8 ký tự');return false}
+ appState.adminProof=await seal('Admin',await keyFor(pass));appState.company.adminPassword='';return true
+}
+async function checkAdmin(){
+ const pass=by('admin_unlock_pass').value.trim(),proof=appState.adminProof
+ if(proof){try{await unseal(proof,await keyFor(pass,proof.salt));return true}catch{}}
+ else if(!adminConfigured()||appState.company.adminPassword===pass){
+ if(!adminConfigured()&&pass!==await promptSecret('Xác nhận mật khẩu Admin'))return false
+ if(!await changeAdmin(pass))return false
+ await persist();return !failed
+ }
+ showToast('Sai mật khẩu','error');return false
+}
+function adminToggle(){if(isCompanyProfileUnlocked){lockCompanyProfileAdmin();renderSidebar()}else openAdminUnlockCompanyModal()}
+function persist(){
+ if(!ready)return
+ for(const p of appState.projects)for(const st of stageList(p))appState.lastNumber=Math.max(appState.lastNumber||0,Number(/^([0-9]+)\//.exec(st.contractNumber)?.[1]||0))
+ const state=structuredClone(appState),keys=new Map(projectKeys),sys=systemKey
+ busy++
+ pending=pending.then(async()=>{
+ state.locked=state.locked||[]
+ for(const p of state.projects.filter(p=>keys.has(p.id))){
+ state.locked.push({id:p.id,name:p.name,box:await seal(JSON.stringify(p),keys.get(p.id))})
+ }
+ state.projects=state.projects.filter(p=>!keys.has(p.id))
+ const raw=JSON.stringify(state)
+ localStorage.setItem(STORAGE_KEY,sys?JSON.stringify(await seal(raw,sys)):raw)
+ failed=false
+ }).catch(()=>{failed=true;alert('Không lưu được. Kiểm tra dung lượng trình duyệt trước khi đóng.')}).finally(()=>busy--)
+ return pending
+}
+window.addEventListener('beforeunload',e=>{if(busy||failed){e.preventDefault();e.returnValue=''}})
+function security(){
+ if(!isCompanyProfileUnlocked)return openAdminUnlockCompanyModal()
+ const d=document.createElement('dialog')
+ d.innerHTML='<h3>Bảo mật dữ liệu trên trình duyệt này</h3><button id="setSystem">'+(systemKey?'Đổi':'Đặt')+' mật khẩu hệ thống</button>'+(systemKey?'<button id="reloadLock">Khóa hệ thống</button>':'')+'<button id="changeAdmin">Đổi mật khẩu Admin</button><button id="exitDialog">Đóng</button>'
+ document.body.append(d);d.showModal();d.onclose=()=>d.remove()
+ by('exitDialog').onclick=()=>d.close()
+ by('setSystem').onclick=async()=>{d.close();const pass=await promptSecret('Mật khẩu hệ thống mới',true);if(pass){systemKey=await keyFor(pass);await persist();if(!failed)showToast('Đã mã hóa dữ liệu trên máy này')}}
+ by('changeAdmin').onclick=async()=>{d.close();const pass=await promptSecret('Mật khẩu Admin mới',true);if(pass&&await changeAdmin(pass))saveState()}
+ if(systemKey)by('reloadLock').onclick=async()=>{await persist();if(!failed)location.reload()}
+}
+function lockedList(){return (appState.locked||[]).map((x,i)=>`<button class="menuEntry" onclick="unlockProject(${i})">🔒 ${escapeHtml(x.name)}</button>`).join('')}
+async function unlockProject(i){
+ const x=appState.locked[i],pass=await promptSecret('Mở công trình '+x.name);if(!pass)return
+ try{const k=await keyFor(pass,x.box.salt),p=JSON.parse(await unseal(x.box,k));projectKeys.set(p.id,k);appState.locked.splice(i,1);appState.projects.unshift(p);switchGlobalView('project_quote',p.id)}catch{alert('Không mở được công trình. Kiểm tra mật khẩu.')}
+}
+async function projectLock(){
+ const p=getActiveProject()
+ if(!projectKeys.has(p.id)){
+ if(!isCompanyProfileUnlocked)return openAdminUnlockCompanyModal()
+ const pass=await promptSecret('Mật khẩu riêng cho '+p.name,true);if(!pass)return
+ projectKeys.set(p.id,await keyFor(pass))
+ }
+ await persist();if(!failed)location.reload()
+}
+async function importBackupJSON(e){
+ const file=e.target.files[0];e.target.value=''
+ if(!file)return
+ if(!isCompanyProfileUnlocked)return openAdminUnlockCompanyModal()
+ try{
+ let obj=JSON.parse(await file.text())
+ if(obj.cipher){const pass=await promptSecret('Mật khẩu bản sao lưu');if(!pass)return;obj=JSON.parse(await unseal(obj,await keyFor(pass,obj.salt)))}
+ if(!Array.isArray(obj.projects)||!obj.templates||!obj.company||!obj.projects.every(p=>Array.isArray(p.versions)&&p.versions.length&&p.versions.every(v=>v.sheets?.length)))throw Error()
+ if(!confirm('Chỉ dùng bản sao lưu Báo giá Gaii.C đáng tin cậy. Thay dữ liệu hiện tại? Hãy sao lưu trước.'))return
+ await pending
+ const raw=JSON.stringify({...obj,adminProof:appState.adminProof,company:{...obj.company,adminPassword:''}})
+ localStorage.setItem(STORAGE_KEY,systemKey?JSON.stringify(await seal(raw,systemKey)):raw);location.reload()
+ }catch{alert('Không thể khôi phục. Kiểm tra mật khẩu, định dạng và dung lượng.')}
+}
+async function shareDoc(){
+ const src=document.querySelector('.quotation,#project-contract-editor')
+ if(!src)return alert('Mở báo giá hoặc hợp đồng cần chia sẻ trước.')
+ const pass=await promptSecret('Mật khẩu bản xem chỉ đọc',true);if(!pass)return
+ const copy=src.cloneNode(true)
+ copy.querySelectorAll('.no-print,.printValue,.print-cell-text,.print-unit-text,.col11,script,iframe,object,embed,link,style,form').forEach(x=>x.remove())
+ copy.querySelectorAll('input,textarea,select').forEach(e=>e.replaceWith(document.createTextNode(e.value)))
+ for(const el of [copy,...copy.querySelectorAll('*')])for(const attr of [...el.attributes])if(!['style','class','colspan','rowspan','points','viewBox','fill','width','height'].includes(attr.name)&&!(attr.name==='src'&&attr.value.startsWith('data:image/')))el.removeAttribute(attr.name)
+ const box=await seal(copy.outerHTML,await keyFor(pass))
+ const css=Array.from(document.querySelectorAll('head style'),s=>s.textContent).join('\n')
+ const html=`<!doctype html><meta charset="utf-8"><title>Gaii.C • Bản xem</title><style>${css}body{padding:20px;overflow:auto}#paper{max-width:980px;margin:auto}table{width:100%}td,th{border:1px solid #bbb}</style><form id="gate">Gaii.C • Mật khẩu bản xem <input type="password" style="border:1px solid;padding:8px" required><button> Mở tài liệu</button></form><section id="paper"></section><script>${bytes} ${keyFor} ${unseal}
+gate.onsubmit=async e=>{e.preventDefault();const o=${JSON.stringify(box)};try{paper.innerHTML=await unseal(o,await keyFor(gate.elements[0].value,o.salt));gate.remove()}catch{alert('Không mở được tài liệu')}}<\/script>`
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download='GaiiC-'+(src.id?'Hop-dong':'Bao-gia')+'-chi-doc.html';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+async function boot(){
+ try{
+ initialData=localStorage.getItem(STORAGE_KEY)
+ const obj=JSON.parse(initialData)
+ if(obj?.cipher){
+ const pass=await promptSecret('Đăng nhập Gaii.C');if(!pass)throw Error()
+ systemKey=await keyFor(pass,obj.salt);initialData=await unseal(obj,systemKey)
+ }
+ loadState();if(!appState.projects.some(p=>p.id===appState.activeProjectId)&&appState.activeView.startsWith('project_')){appState.activeProjectId=appState.projects[0]?.id||null;appState.activeView='project_quote'}ready=true;renderSidebar();renderMainWorkspace()
+ }catch(e){console.error(e);document.body.innerHTML='<button class="utility" onclick="location.reload()">Không mở được dữ liệu. Thử lại</button>'}
+}
+document.addEventListener('DOMContentLoaded',boot)
+
+
 </script>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 </body></html>
