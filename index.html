@@ -1,0 +1,2629 @@
+<!DOCTYPE html>
+<html lang="vi"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GaiiC | Quản lý công trình</title>
+    <meta name="application-name" content="GaiiC | Quản lý công trình">
+    <meta name="apple-mobile-web-app-title" content="GaiiC">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="theme-color" content="#7C3A06">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%238B4309'/%3E%3Cstop offset='100%25' stop-color='%234A2203'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='128' height='128' rx='26' fill='url(%23g)'/%3E%3Crect x='14' y='14' width='100' height='100' rx='18' fill='none' stroke='%23E3BA8D' stroke-width='2.5' stroke-opacity='0.65'/%3E%3Ctext x='64' y='74' text-anchor='middle' font-family='Arial,sans-serif' font-weight='900' font-size='38' fill='%23FFFFFF' letter-spacing='-1'%3EGaiiC%3C/text%3E%3Ctext x='64' y='97' text-anchor='middle' font-family='Arial,sans-serif' font-weight='700' font-size='11' fill='%23E8C79B' letter-spacing='2.5'%3ESTUDIO%3C/text%3E%3C/svg%3E">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='26' fill='%237C3A06'/%3E%3Ctext x='64' y='74' text-anchor='middle' font-family='Arial,sans-serif' font-weight='900' font-size='38' fill='%23FFFFFF'%3EGaiiC%3C/text%3E%3Ctext x='64' y='97' text-anchor='middle' font-family='Arial,sans-serif' font-weight='700' font-size='11' fill='%23E8C79B' letter-spacing='2'%3ESTUDIO%3C/text%3E%3C/svg%3E">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&amp;family=Playfair+Display:wght@700;800&amp;display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Be Vietnam Pro', sans-serif; background-color: #EFEAE1; color: #29221C; }
+        .font-serif-brand { font-family: 'Playfair Display', serif; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #E3DBD0; }
+        ::-webkit-scrollbar-thumb { background: #B09880; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #7C3A06; }
+        .a4-sheet { width: 210mm; min-height: 297mm; background: #FFFFFF; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12); margin: 0 auto; padding: 12mm 14mm; position: relative; box-sizing: border-box; }
+        @media screen and (max-width: 1180px) { .a4-sheet { width: 100%; min-height: auto; padding: 16px; } }
+        .cell-input { width: 100%; background: transparent; border: 1px solid transparent; border-radius: 3px; padding: 2px 4px; transition: all 0.15s; outline: none; }
+        .cell-input:hover { border-color: #D4C5B4; background: #FAF8F5; }
+        .cell-input:focus { border-color: #7C3A06; background: #FFFFFF; box-shadow: 0 0 0 2px rgba(124, 58, 6, 0.12); }
+        .contract-editor { font-family: "Times New Roman", Times, serif; font-size: 13pt; line-height: 1.48; color: #111111; outline: none; }
+        .contract-editor p { margin-bottom: 6pt; text-align: justify; }
+        #toast-container { position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 8px; }
+        @media print {
+            @page { size: A4 portrait; margin: 10mm 12mm; }
+            body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; }
+            #sidebar, #topbar, #toast-container, .no-print { display: none !important; }
+            #main-wrapper { margin-left: 0 !important; padding: 0 !important; width: 100% !important; overflow: visible !important; height: auto !important; }
+            .a4-sheet { width: 100% !important; min-height: auto !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; }
+            .cell-input { border: none !important; background: transparent !important; padding: 0 !important; }
+            textarea.cell-input { display: none !important; }
+            .print-cell-text { display: block !important; white-space: pre-wrap !important; word-break: break-word !important; overflow: visible !important; line-height: 1.35 !important; }
+            select.unit-select { display: none !important; }
+            .print-unit-text { display: inline !important; }
+            table { page-break-inside: auto; }
+            tr { page-break-inside: avoid; page-break-after: auto; }
+            thead { display: table-header-group; }
+            tfoot { display: table-footer-group; }
+        }
+    </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.inset-0{inset:0px}.z-20{z-index:20}.z-30{z-index:30}.z-50{z-index:50}.col-span-2{grid-column:span 2 / span 2}.mx-auto{margin-left:auto;margin-right:auto}.mb-0\.5{margin-bottom:0.125rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-4{margin-bottom:1rem}.ml-3{margin-left:0.75rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-4{margin-top:1rem}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-screen{height:100vh}.h-14{height:3.5rem}.h-3\.5{height:0.875rem}.h-5{height:1.25rem}.h-9{height:2.25rem}.h-full{height:100%}.h-1\.5{height:0.375rem}.h-4{height:1rem}.w-3\.5{width:0.875rem}.w-5{width:1.25rem}.w-72{width:18rem}.w-9{width:2.25rem}.w-full{width:100%}.w-1\.5{width:0.375rem}.w-10{width:2.5rem}.w-14{width:3.5rem}.w-16{width:4rem}.w-20{width:5rem}.w-24{width:6rem}.w-28{width:7rem}.w-4{width:1rem}.min-w-0{min-width:0px}.min-w-\[165px\]{min-width:165px}.min-w-\[190px\]{min-width:190px}.max-w-lg{max-width:32rem}.max-w-\[1400px\]{max-width:1400px}.max-w-\[260px\]{max-width:260px}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.rotate-90{--tw-rotate:90deg;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.cursor-pointer{cursor:pointer}.select-none{-webkit-user-select:none;user-select:none}.select-text{-webkit-user-select:text;user-select:text}.resize-none{resize:none}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1{gap:0.25rem}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-0\.5{gap:0.125rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.gap-x-6{column-gap:1.5rem}.gap-y-1{row-gap:0.25rem}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.whitespace-pre-line{white-space:pre-line}.rounded{border-radius:0.25rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-md{border-radius:0.375rem}.border{border-width:1px}.border-b{border-bottom-width:1px}.border-r{border-right-width:1px}.border-t{border-top-width:1px}.border-b-2{border-bottom-width:2px}.border-l{border-left-width:1px}.border-t-2{border-top-width:2px}.border-dashed{border-style:dashed}.border-\[\#C4B29D\]{--tw-border-opacity:1;border-color:rgb(196 178 157 / var(--tw-border-opacity, 1))}.border-\[\#C9B9A6\]{--tw-border-opacity:1;border-color:rgb(201 185 166 / var(--tw-border-opacity, 1))}.border-\[\#D4C5B4\]{--tw-border-opacity:1;border-color:rgb(212 197 180 / var(--tw-border-opacity, 1))}.border-\[\#D5C7B6\]{--tw-border-opacity:1;border-color:rgb(213 199 182 / var(--tw-border-opacity, 1))}.border-amber-300{--tw-border-opacity:1;border-color:rgb(252 211 77 / var(--tw-border-opacity, 1))}.border-amber-500\/40{border-color:rgb(245 158 11 / 0.4)}.border-white\/25{border-color:rgb(255 255 255 / 0.25)}.border-\[\#7C3A06\]{--tw-border-opacity:1;border-color:rgb(124 58 6 / var(--tw-border-opacity, 1))}.border-\[\#8E6F52\]{--tw-border-opacity:1;border-color:rgb(142 111 82 / var(--tw-border-opacity, 1))}.border-\[\#9C5214\]{--tw-border-opacity:1;border-color:rgb(156 82 20 / var(--tw-border-opacity, 1))}.border-\[\#9E5B24\]{--tw-border-opacity:1;border-color:rgb(158 91 36 / var(--tw-border-opacity, 1))}.border-\[\#A8927B\]{--tw-border-opacity:1;border-color:rgb(168 146 123 / var(--tw-border-opacity, 1))}.border-\[\#B9A793\]{--tw-border-opacity:1;border-color:rgb(185 167 147 / var(--tw-border-opacity, 1))}.border-\[\#C7B59F\]{--tw-border-opacity:1;border-color:rgb(199 181 159 / var(--tw-border-opacity, 1))}.border-\[\#C9B59C\]{--tw-border-opacity:1;border-color:rgb(201 181 156 / var(--tw-border-opacity, 1))}.border-\[\#D2C4B4\]{--tw-border-opacity:1;border-color:rgb(210 196 180 / var(--tw-border-opacity, 1))}.border-\[\#D8CBB9\]{--tw-border-opacity:1;border-color:rgb(216 203 185 / var(--tw-border-opacity, 1))}.border-\[\#E2D6C5\]{--tw-border-opacity:1;border-color:rgb(226 214 197 / var(--tw-border-opacity, 1))}.border-\[\#bfa88e\]{--tw-border-opacity:1;border-color:rgb(191 168 142 / var(--tw-border-opacity, 1))}.border-\[\#d8c7b3\]{--tw-border-opacity:1;border-color:rgb(216 199 179 / var(--tw-border-opacity, 1))}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.bg-\[\#7C3A06\]{--tw-bg-opacity:1;background-color:rgb(124 58 6 / var(--tw-bg-opacity, 1))}.bg-\[\#D8CEC0\]{--tw-bg-opacity:1;background-color:rgb(216 206 192 / var(--tw-bg-opacity, 1))}.bg-\[\#E3DBD0\]{--tw-bg-opacity:1;background-color:rgb(227 219 208 / var(--tw-bg-opacity, 1))}.bg-\[\#F7F3EC\]{--tw-bg-opacity:1;background-color:rgb(247 243 236 / var(--tw-bg-opacity, 1))}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-900\/70{background-color:rgb(120 53 15 / 0.7)}.bg-black\/50{background-color:rgb(0 0 0 / 0.5)}.bg-stone-800{--tw-bg-opacity:1;background-color:rgb(41 37 36 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-\[\#217346\]{--tw-bg-opacity:1;background-color:rgb(33 115 70 / var(--tw-bg-opacity, 1))}.bg-\[\#E9DFD1\]{--tw-bg-opacity:1;background-color:rgb(233 223 209 / var(--tw-bg-opacity, 1))}.bg-\[\#EFE4D4\]{--tw-bg-opacity:1;background-color:rgb(239 228 212 / var(--tw-bg-opacity, 1))}.bg-\[\#EFE8DD\]{--tw-bg-opacity:1;background-color:rgb(239 232 221 / var(--tw-bg-opacity, 1))}.bg-\[\#F3ECE2\]{--tw-bg-opacity:1;background-color:rgb(243 236 226 / var(--tw-bg-opacity, 1))}.bg-\[\#F5EFE6\]{--tw-bg-opacity:1;background-color:rgb(245 239 230 / var(--tw-bg-opacity, 1))}.bg-\[\#FAF7F2\]{--tw-bg-opacity:1;background-color:rgb(250 247 242 / var(--tw-bg-opacity, 1))}.bg-blue-100{--tw-bg-opacity:1;background-color:rgb(219 234 254 / var(--tw-bg-opacity, 1))}.bg-current{background-color:currentColor}.bg-emerald-100{--tw-bg-opacity:1;background-color:rgb(209 250 229 / var(--tw-bg-opacity, 1))}.bg-red-100{--tw-bg-opacity:1;background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))}.bg-stone-200{--tw-bg-opacity:1;background-color:rgb(231 229 228 / var(--tw-bg-opacity, 1))}.bg-transparent{background-color:transparent}.bg-white\/85{background-color:rgb(255 255 255 / 0.85)}.p-1\.5{padding:0.375rem}.p-3{padding:0.75rem}.p-4{padding:1rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-4{padding-left:1rem;padding-right:1rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.pb-0\.5{padding-bottom:0.125rem}.pb-2{padding-bottom:0.5rem}.pb-3{padding-bottom:0.75rem}.pl-2{padding-left:0.5rem}.pr-1{padding-right:0.25rem}.pt-0\.5{padding-top:0.125rem}.pt-1{padding-top:0.25rem}.pt-1\.5{padding-top:0.375rem}.text-left{text-align:left}.text-center{text-align:center}.text-right{text-align:right}.align-top{vertical-align:top}.text-\[10px\]{font-size:10px}.text-\[11px\]{font-size:11px}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xs{font-size:0.75rem;line-height:1rem}.text-\[9px\]{font-size:9px}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.font-extrabold{font-weight:800}.uppercase{text-transform:uppercase}.italic{font-style:italic}.not-italic{font-style:normal}.leading-tight{line-height:1.25}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.tracking-wide{letter-spacing:0.025em}.tracking-wider{letter-spacing:0.05em}.tracking-tight{letter-spacing:-0.025em}.text-\[\#4A2203\]{--tw-text-opacity:1;color:rgb(74 34 3 / var(--tw-text-opacity, 1))}.text-\[\#5C2B04\]{--tw-text-opacity:1;color:rgb(92 43 4 / var(--tw-text-opacity, 1))}.text-\[\#6B5A49\]{--tw-text-opacity:1;color:rgb(107 90 73 / var(--tw-text-opacity, 1))}.text-amber-100{--tw-text-opacity:1;color:rgb(254 243 199 / var(--tw-text-opacity, 1))}.text-amber-200\/90{color:rgb(253 230 138 / 0.9)}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.text-\[\#1E1813\]{--tw-text-opacity:1;color:rgb(30 24 19 / var(--tw-text-opacity, 1))}.text-\[\#2D1F14\]{--tw-text-opacity:1;color:rgb(45 31 20 / var(--tw-text-opacity, 1))}.text-\[\#3D2E22\]{--tw-text-opacity:1;color:rgb(61 46 34 / var(--tw-text-opacity, 1))}.text-\[\#4A3B30\]{--tw-text-opacity:1;color:rgb(74 59 48 / var(--tw-text-opacity, 1))}.text-\[\#4E4238\]{--tw-text-opacity:1;color:rgb(78 66 56 / var(--tw-text-opacity, 1))}.text-\[\#524337\]{--tw-text-opacity:1;color:rgb(82 67 55 / var(--tw-text-opacity, 1))}.text-\[\#6E3508\]{--tw-text-opacity:1;color:rgb(110 53 8 / var(--tw-text-opacity, 1))}.text-\[\#6E5C4B\]{--tw-text-opacity:1;color:rgb(110 92 75 / var(--tw-text-opacity, 1))}.text-\[\#7C3A06\]{--tw-text-opacity:1;color:rgb(124 58 6 / var(--tw-text-opacity, 1))}.text-amber-700{--tw-text-opacity:1;color:rgb(180 83 9 / var(--tw-text-opacity, 1))}.text-amber-900{--tw-text-opacity:1;color:rgb(120 53 15 / var(--tw-text-opacity, 1))}.text-amber-950{--tw-text-opacity:1;color:rgb(69 26 3 / var(--tw-text-opacity, 1))}.text-blue-900{--tw-text-opacity:1;color:rgb(30 58 138 / var(--tw-text-opacity, 1))}.text-emerald-900{--tw-text-opacity:1;color:rgb(6 78 59 / var(--tw-text-opacity, 1))}.text-gray-400{--tw-text-opacity:1;color:rgb(156 163 175 / var(--tw-text-opacity, 1))}.text-gray-600{--tw-text-opacity:1;color:rgb(75 85 99 / var(--tw-text-opacity, 1))}.text-gray-700{--tw-text-opacity:1;color:rgb(55 65 81 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-stone-700{--tw-text-opacity:1;color:rgb(68 64 60 / var(--tw-text-opacity, 1))}.opacity-25{opacity:0.25}.opacity-75{opacity:0.75}.opacity-80{opacity:0.8}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-\[1px\]{--tw-backdrop-blur:blur(1px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-opacity{transition-property:opacity;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-transform{transition-property:transform;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-200{transition-duration:200ms}.hover\:bg-\[\#5E2B04\]:hover{--tw-bg-opacity:1;background-color:rgb(94 43 4 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#E5DCCF\]:hover{--tw-bg-opacity:1;background-color:rgb(229 220 207 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-200:hover{--tw-bg-opacity:1;background-color:rgb(253 230 138 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-50:hover{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.hover\:bg-stone-900:hover{--tw-bg-opacity:1;background-color:rgb(28 25 23 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#195936\]:hover{--tw-bg-opacity:1;background-color:rgb(25 89 54 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#D5C9B9\]:hover{--tw-bg-opacity:1;background-color:rgb(213 201 185 / var(--tw-bg-opacity, 1))}.hover\:bg-\[\#DFD5C7\]:hover{--tw-bg-opacity:1;background-color:rgb(223 213 199 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-100:hover{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-100\/80:hover{background-color:rgb(254 243 199 / 0.8)}.hover\:bg-amber-50\/40:hover{background-color:rgb(255 251 235 / 0.4)}.hover\:bg-red-100:hover{--tw-bg-opacity:1;background-color:rgb(254 226 226 / var(--tw-bg-opacity, 1))}.hover\:bg-white:hover{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.group:hover .group-hover\:opacity-100{opacity:1}@media (min-width: 768px){.md\:w-80{width:20rem}.md\:flex-row{flex-direction:row}.md\:p-6{padding:1.5rem}}@media (min-width: 1024px){.lg\:hidden{display:none}}</style></head>
+<body class="h-screen flex overflow-hidden select-none">
+
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="w-72 bg-[#E3DBD0] border-r border-[#C9B9A6] flex flex-col h-full shrink-0 z-30 transition-all duration-200">
+        <div class="p-4 bg-[#7C3A06] text-white flex items-center justify-between shadow-md">
+            <div class="flex items-center gap-2.5">
+                <div class="w-9 h-9 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center font-serif-brand font-bold text-lg tracking-wider">G</div>
+                <div>
+                    <div class="font-bold text-sm tracking-wide leading-tight">GaiiC Studio</div>
+                    <div class="text-[11px] text-amber-200/90 font-medium">Quản lý Báo giá &amp; Finance</div>
+                </div>
+            </div>
+            <span class="text-[10px] bg-amber-900/70 border border-amber-500/40 px-2 py-0.5 rounded-full text-amber-100 font-semibold">2027</span>
+        </div>
+
+        <div id="sidebar-scroll" class="flex-1 overflow-y-auto p-3 space-y-4 text-sm select-none"></div>
+
+        <div class="p-3 bg-[#D8CEC0] border-t border-[#C4B29D] space-y-2">
+            <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" onclick="exportBackupJSON()" title="Tải file sao lưu dữ liệu (.json)" class="flex items-center justify-center gap-1 bg-white hover:bg-amber-50 text-[#5C2B04] border border-[#C4B29D] py-1.5 px-1.5 rounded text-[11px] font-semibold transition shadow-sm">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    <span>Lưu file</span>
+                </button>
+                <button type="button" onclick="backupToEmail()" title="Tải bản sao lưu &amp; mở Gmail gửi lưu vào hộp thư" class="flex items-center justify-center gap-1 bg-[#7C3A06] hover:bg-[#5E2B04] text-white py-1.5 px-1.5 rounded text-[11px] font-semibold transition shadow-sm">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
+                    <span>Gửi Mail</span>
+                </button>
+                <label title="Nạp lại dữ liệu từ file sao lưu" class="flex items-center justify-center gap-1 bg-white hover:bg-amber-50 text-[#5C2B04] border border-[#C4B29D] py-1.5 px-1.5 rounded text-[11px] font-semibold transition shadow-sm cursor-pointer">
+                    <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+                    <span>Nạp file</span>
+                    <input type="file" accept=".json" onchange="importBackupJSON(event)" class="hidden">
+                </label>
+            </div>
+            <div class="text-[10px] text-center text-[#6B5A49]">
+                Tự động lưu trình duyệt • Bấm <b class="text-[#5C2B04]">Gửi Mail</b> để lưu vào Gmail
+            </div>
+        </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <div id="main-wrapper" class="flex-1 flex flex-col h-full overflow-hidden">
+        <header id="topbar" class="h-14 bg-[#F7F3EC] border-b border-[#D5C7B6] px-4 flex items-center justify-between shrink-0 shadow-sm z-20">
+            <div class="flex items-center gap-3 min-w-0">
+                <button type="button" onclick="toggleSidebar()" class="p-1.5 rounded-lg hover:bg-[#E5DCCF] text-[#5C2B04] lg:hidden" title="Ẩn/hiện menu">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                </button>
+                <div id="topbar-breadcrumb" class="flex items-center gap-2 text-sm font-semibold text-[#4A2203] truncate"></div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <div id="topbar-actions" class="flex items-center gap-2"></div>
+                <button type="button" onclick="downloadAppSourceHTML()" title="Tải file index.html sạch để thả đè lên GitHub" class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-[#5C2B04] border border-amber-300 text-xs font-bold flex items-center gap-1 transition">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    <span>Tải index.html</span>
+                </button>
+                <a href="https://github.com/GaiiC/BaoGai/upload/main" target="_blank" rel="noopener" title="Mở thẳng trang kéo thả file GitHub" class="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-900 text-white text-xs font-bold flex items-center gap-1 transition">
+                    <span>GitHub</span>
+                </a>
+            </div>
+        </header>
+
+        <main id="workspace" class="flex-1 overflow-y-auto p-4 md:p-6 select-text"></main>
+    </div>
+
+    <!-- MODAL OVERLAY -->
+    <div id="modal-backdrop" class="fixed inset-0 bg-black/50 backdrop-blur-[1px] hidden items-center justify-center z-50 p-4">
+        <div id="modal-box" class="bg-white rounded-xl shadow-2xl border border-[#D4C5B4] w-full max-w-lg overflow-hidden"></div>
+    </div>
+
+    <div id="toast-container"></div>
+
+<script id="app-main-script">
+const STORAGE_KEY = 'GAIIC_STUDIO_FINANCE_2027_V1';
+
+const DEFAULT_COMPANY = {
+    shortName: "CÔNG TY TNHH KIẾN TRÚC VÀ NỘI THẤT GAIIC",
+    fullName: "CÔNG TY TNHH KIẾN TRÚC VÀ NỘI THẤT GAIIC",
+    taxCode: "0110567890",
+    address: "Số 28 Ngõ 142 Nguyễn Văn Cừ, Phường Bồ Đề, Quận Long Biên, TP. Hà Nội",
+    representative: "Ông Nguyễn Văn Minh",
+    position: "Giám đốc",
+    phone: "0988 668 899",
+    email: "gaiic.studio@gmail.com",
+    website: "www.gaiic.vn",
+    bankAccount: "19036888999888 - Ngân hàng TMCP Kỹ Thương Việt Nam (Techcombank) - CN Hà Nội",
+    accountHolder: "CÔNG TY TNHH KIẾN TRÚC VÀ NỘI THẤT GAIIC",
+    defaultDepositPercent: 40,
+    defaultVatPercent: 8,
+    contractPrefix: "HĐKT/GAIIC-2027",
+    quoteNote: "• Đơn giá trên chưa bao gồm thuế VAT (trừ khi có ghi chú riêng trong hợp đồng).\n• Báo giá có hiệu lực trong vòng 15 ngày kể từ ngày phát hành.\n• Chủng loại vật tư cam kết đúng theo phụ lục mẫu đã duyệt."
+};
+
+const DEFAULT_CONTRACT_TEMPLATES = {
+    thi_cong: {
+        title: "HỢP ĐỒNG THI CÔNG NỘI THẤT & XÂY DỰNG",
+        body: `<div style="text-align:center; margin-bottom:14pt;">
+    <div style="font-weight:bold; font-size:13pt;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+    <div style="font-weight:bold; font-size:12.5pt; text-decoration:underline;">Độc lập - Tự do - Hạnh phúc</div>
+    <div style="margin-top:14pt; font-weight:bold; font-size:15pt;">HỢP ĐỒNG THI CÔNG NỘI THẤT</div>
+    <div style="font-style:italic; font-size:12pt;">Số: {{SO_HOP_DONG}}</div>
+</div>
+<p><i>- Căn cứ Bộ luật Dân sự số 91/2015/QH13 được Quốc hội nước CHXHCN Việt Nam thông qua ngày 24/11/2015;</i></p>
+<p><i>- Căn cứ Luật Thương mại số 36/2005/QH11 và các văn bản hướng dẫn thi hành;</i></p>
+<p><i>- Căn cứ nhu cầu và năng lực thực tế của hai bên.</i></p>
+<p>Hôm nay, ngày {{NGAY}} tháng {{THANG}} năm {{NAM}}, tại {{DIA_CHI_CONG_TY}}, chúng tôi gồm:</p>
+<p><b>BÊN A (BÊN GIAO THẦU / CHỦ ĐẦU TƯ):</b></p>
+<p>- Ông/Bà: <b>{{TEN_KHACH_HANG}}</b></p>
+<p>- Số điện thoại: {{SDT_KHACH_HANG}}</p>
+<p>- Địa chỉ công trình: {{DIA_CHI_CONG_TRINH}}</p>
+<p><b>BÊN B (BÊN NHẬN THẦU): {{TEN_CONG_TY}}</b></p>
+<p>- Đại diện bởi: <b>{{NGUOI_DAI_DIEN}}</b> &nbsp;&nbsp;&nbsp;&nbsp; Chức vụ: {{CHUC_VU}}</p>
+<p>- Địa chỉ trụ sở: {{DIA_CHI_CONG_TY}}</p>
+<p>- Mã số thuế: {{MA_SO_THUE}} &nbsp;&nbsp;&nbsp;&nbsp; Điện thoại: {{SDT_CONG_TY}}</p>
+<p>- Tài khoản ngân hàng: {{TAI_KHOAN_NGAN_HANG}}</p>
+<p>Sau khi bàn bạc, hai bên thống nhất ký kết Hợp đồng thi công công trình <b>"{{TEN_CONG_TRINH}}"</b> với các điều khoản sau:</p>
+<p><b>ĐIỀU 1: NỘI DUNG CÔNG VIỆC VÀ KHỐI LƯỢNG</b></p>
+<p>1.1. Bên A giao cho Bên B thực hiện sản xuất, cung cấp và lắp đặt hoàn thiện toàn bộ các hạng mục nội thất tại địa chỉ: <b>{{DIA_CHI_CONG_TRINH}}</b> theo đúng bản vẽ thiết kế và Bảng báo giá chi tiết đính kèm (Phụ lục 01).</p>
+<p>1.2. Vật liệu sử dụng đảm bảo đúng chủng loại, quy cách kỹ thuật đã thống nhất giữa hai bên.</p>
+<p><b>ĐIỀU 2: GIÁ TRỊ HỢP ĐỒNG VÀ PHƯƠNG THỨC THANH TOÁN</b></p>
+<p>2.1. Tổng giá trị hợp đồng (theo Phụ lục báo giá đính kèm): <b>{{TONG_TIEN_SO}} VNĐ</b>.</p>
+<p><i>(Bằng chữ: {{TONG_TIEN_CHU}})</i></p>
+<p>2.2. Phương thức thanh toán bằng tiền mặt hoặc chuyển khoản theo 03 đợt:</p>
+<p>- <b>Đợt 1 (Tạm ứng):</b> Ngay sau khi ký hợp đồng, Bên A tạm ứng cho Bên B <b>{{TY_LE_TAM_UNG}}%</b> giá trị hợp đồng tương đương số tiền: <b>{{TIEN_TAM_UNG_SO}} VNĐ</b> để triển khai nhập vật tư và sản xuất.</p>
+<p>- <b>Đợt 2:</b> Khi Bên B tập kết hàng hóa đến chân công trình để tiến hành lắp đặt, Bên A thanh toán tiếp <b>40%</b> giá trị hợp đồng.</p>
+<p>- <b>Đợt 3 (Quyết toán):</b> Trong vòng 03 ngày kể từ khi hai bên ký Biên bản nghiệm thu bàn giao đưa vào sử dụng, Bên A thanh toán nốt giá trị quyết toán còn lại theo khối lượng nghiệm thu thực tế.</p>
+<p><b>ĐIỀU 3: THỜI GIAN THỰC HIỆN VÀ BẢO HÀNH</b></p>
+<p>3.1. Thời gian thi công hoàn thiện tại công trình dự kiến từ 20 đến 25 ngày làm việc kể từ ngày Bên B nhận được tiền tạm ứng Đợt 1 và mặt bằng đủ điều kiện thi công.</p>
+<p>3.2. Bảo hành kỹ thuật sản phẩm 24 tháng kể từ ngày nghiệm thu bàn giao. Phụ kiện kim khí bảo hành theo tiêu chuẩn chính hãng.</p>
+<p><b>ĐIỀU 4: CAM KẾT CHUNG</b></p>
+<p>Hai bên cam kết thực hiện nghiêm túc các điều khoản đã ký. Hợp đồng được lập thành 02 bản có giá trị pháp lý như nhau, mỗi bên giữ 01 bản.</p>
+<table style="width:100%; margin-top:20pt; border-collapse:collapse; text-align:center;">
+    <tr>
+        <td style="width:50%; vertical-align:top;"><b>ĐẠI DIỆN BÊN A</b><br><i>(Ký, ghi rõ họ tên)</i><br><br><br><br><b>{{TEN_KHACH_HANG}}</b></td>
+        <td style="width:50%; vertical-align:top;"><b>ĐẠI DIỆN BÊN B</b><br><i>(Ký, đóng dấu, ghi rõ họ tên)</i><br><br><br><br><b>{{NGUOI_DAI_DIEN}}</b></td>
+    </tr>
+</table>`
+    },
+    thiet_ke: {
+        title: "HỢP ĐỒNG TƯ VẤN THIẾT KẾ KIẾN TRÚC & NỘI THẤT",
+        body: `<div style="text-align:center; margin-bottom:14pt;">
+    <div style="font-weight:bold; font-size:13pt;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+    <div style="font-weight:bold; font-size:12.5pt; text-decoration:underline;">Độc lập - Tự do - Hạnh phúc</div>
+    <div style="margin-top:14pt; font-weight:bold; font-size:15pt;">HỢP ĐỒNG TƯ VẤN THIẾT KẾ</div>
+    <div style="font-style:italic; font-size:12pt;">Số: {{SO_HOP_DONG}}</div>
+</div>
+<p>Hôm nay, ngày {{NGAY}} tháng {{THANG}} năm {{NAM}}, tại {{DIA_CHI_CONG_TY}}, chúng tôi gồm:</p>
+<p><b>BÊN A (CHỦ ĐẦU TƯ):</b> Ông/Bà <b>{{TEN_KHACH_HANG}}</b> - SĐT: {{SDT_KHACH_HANG}}</p>
+<p>- Địa điểm thiết kế: {{DIA_CHI_CONG_TRINH}}</p>
+<p><b>BÊN B (ĐƠN VỊ TƯ VẤN THIẾT KẾ): {{TEN_CONG_TY}}</b></p>
+<p>- Đại diện: <b>{{NGUOI_DAI_DIEN}}</b> - Chức vụ: {{CHUC_VU}} - MST: {{MA_SO_THUE}}</p>
+<p><b>ĐIỀU 1: PHẠM VI CÔNG VIỆC THIẾT KẾ</b></p>
+<p>Bên B nhận thực hiện hồ sơ thiết kế cho công trình <b>"{{TEN_CONG_TRINH}}"</b> bao gồm: Khảo sát hiện trạng, thiết kế mặt bằng bố trí công năng 2D, phối cảnh diễn họa 3D các không gian và bộ hồ sơ bản vẽ kỹ thuật thi công chi tiết.</p>
+<p><b>ĐIỀU 2: GIÁ TRỊ HỢP ĐỒNG VÀ TIẾN ĐỘ THANH TOÁN</b></p>
+<p>2.1. Tổng phí tư vấn thiết kế: <b>{{TONG_TIEN_SO}} VNĐ</b> <i>(Bằng chữ: {{TONG_TIEN_CHU}})</i>.</p>
+<p>2.2. Thanh toán:</p>
+<p>- <b>Đợt 1:</b> Tạm ứng <b>{{TY_LE_TAM_UNG}}%</b> ngay khi ký hợp đồng, tương đương: <b>{{TIEN_TAM_UNG_SO}} VNĐ</b>.</p>
+<p>- <b>Đợt 2:</b> Thanh toán <b>40%</b> sau khi thống nhất phương án phối cảnh 3D.</p>
+<p>- <b>Đợt 3:</b> Thanh toán phần còn lại khi bàn giao đầy đủ hồ sơ bản vẽ kỹ thuật thi công.</p>
+<p><b>ĐIỀU 3: QUYỀN LỢI KHI KÝ HỢP ĐỒNG THI CÔNG</b></p>
+<p>Trường hợp Bên A tiếp tục ký Hợp đồng thi công trọn gói với Bên B, Bên B sẽ áp dụng chính sách ưu đãi giảm trừ phí thiết kế theo thỏa thuận giữa hai bên.</p>
+<table style="width:100%; margin-top:20pt; border-collapse:collapse; text-align:center;">
+    <tr>
+        <td style="width:50%; vertical-align:top;"><b>ĐẠI DIỆN BÊN A</b><br><i>(Ký, ghi rõ họ tên)</i><br><br><br><br><b>{{TEN_KHACH_HANG}}</b></td>
+        <td style="width:50%; vertical-align:top;"><b>ĐẠI DIỆN BÊN B</b><br><i>(Ký, đóng dấu)</i><br><br><br><br><b>{{NGUOI_DAI_DIEN}}</b></td>
+    </tr>
+</table>`
+    }
+};
+
+function createDefaultTemplates() {
+    return {
+        construction: [
+            {
+                id: "tpl_sh_1",
+                name: "BÁO GIÁ TỔNG HỢP",
+                rows: [
+                    { id: "r_1", type: "floor", stt: "I", name: "TẦNG 1: PHÒNG KHÁCH & BẾP", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "r_2", type: "main", stt: "1", name: "Hệ tủ bếp dưới chữ L", spec: "Thùng gỗ MDF lõi xanh chống ẩm An Cường phủ Melamine, cánh phủ Acrylic bóng gương", d: 3.6, r: 0.6, c: 0.81, qty: 3.6, unit: "md", price: 3800000, note: "" },
+                    { id: "r_3", type: "acc", stt: "", name: "Bản lề giảm chấn Inox 304 Hafele", spec: "Tháo lắp nhanh, giảm chấn thủy lực", d: "", r: "", c: "", qty: 18, unit: "Chiếc", price: 85000, note: "" },
+                    { id: "r_4", type: "main", stt: "2", name: "Hệ tủ bếp trên kịch trần", spec: "Thùng MDF chống ẩm An Cường, cánh Acrylic", d: 3.6, r: 0.35, c: 1.05, qty: 3.6, unit: "md", price: 3400000, note: "" }
+                ]
+            }
+        ],
+        renovation: [
+            {
+                id: "tpl_reno_1",
+                name: "CẢI TẠO & HOÀN THIỆN",
+                rows: [
+                    { id: "rn_1", type: "floor", stt: "I", name: "HẠNG MỤC PHÁ DỠ & XÂY TRÁT", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "rn_2", type: "main", stt: "1", name: "Phá dỡ tường gạch 110 & vận chuyển phế thải", spec: "Nhân công đục phá, đóng bao vận chuyển", d: 4.5, r: 1, c: 2.8, qty: 12.6, unit: "m2", price: 260000, note: "" },
+                    { id: "rn_3", type: "main", stt: "2", name: "Xây trát tường ngăn phòng", spec: "Gạch đặc/không nung, vữa mác 75", d: 3.8, r: 1, c: 2.8, qty: 10.64, unit: "m2", price: 480000, note: "" }
+                ]
+            }
+        ],
+        finishing: [
+            {
+                id: "sh_finishing_1",
+                name: "BÁO GIÁ HOÀN THIỆN",
+                rows: [
+                    { id: "fin_1", type: "floor", stt: "I", name: "HẠNG MỤC HOÀN THIỆN CƠ BẢN", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "fin_2", type: "main", stt: "1", name: "Trần thạch cao khung xương Vĩnh Tường", spec: "Tấm Gyproc tiêu chuẩn 9mm", d: "", r: "", c: "", qty: 45, unit: "m2", price: 245000, note: "" },
+                    { id: "fin_3", type: "main", stt: "2", name: "Sơn bả hoàn thiện tường trần", spec: "2 lớp bả + 1 lót + 2 phủ Dulux", d: "", r: "", c: "", qty: 160, unit: "m2", price: 85000, note: "" }
+                ]
+            }
+        ],
+        interior: [
+            {
+                id: "sh_interior_1",
+                name: "BÁO GIÁ NỘI THẤT",
+                rows: [
+                    { id: "int_1", type: "floor", stt: "I", name: "NỘI THẤT PHÒNG KHÁCH - BẾP - NGỦ", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "int_2", type: "main", stt: "1", name: "Tủ quần áo kịch trần cánh mở", spec: "Gỗ MDF lõi xanh chống ẩm phủ Melamine", d: 2.0, r: 0.6, c: 2.65, qty: 5.3, unit: "m2", price: 2450000, note: "" },
+                    { id: "int_3", type: "main", stt: "2", name: "Giường ngủ hộp 1m8 x 2m", spec: "MDF chống ẩm, thang sắt hộp mạ kẽm", d: 2.0, r: 1.8, c: 0.35, qty: 1, unit: "Chiếc", price: 6800000, note: "" }
+                ]
+            }
+        ],
+        sanitary_wc: [
+            {
+                id: "sh_wc_1",
+                name: "BÁO GIÁ THIẾT BỊ WC",
+                rows: [
+                    { id: "wc_1", type: "floor", stt: "I", name: "THIẾT BỊ VỆ SINH & PHỤ KIỆN PHÒNG TẮM", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "wc_2", type: "main", stt: "1", name: "Bồn cầu 1 khối men sứ chống bám bẩn", spec: "Xả xoáy 2 chế độ, nắp đóng êm", d: "", r: "", c: "", qty: 2, unit: "Bộ", price: 6450000, note: "" },
+                    { id: "wc_3", type: "main", stt: "2", name: "Sen cây tắm đứng nóng lạnh", spec: "Đồng mạ Crom-Niken 3 lớp", d: "", r: "", c: "", qty: 2, unit: "Bộ", price: 4250000, note: "" }
+                ]
+            }
+        ],
+        materials: [
+            {
+                id: "sh_mat_1",
+                name: "BÁO GIÁ VẬT TƯ",
+                rows: [
+                    { id: "mat_1", type: "floor", stt: "I", name: "VẬT TƯ XÂY DỰNG & ĐIỆN NƯỚC", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "mat_2", type: "main", stt: "1", name: "Xi măng PCB40 Hoàng Thạch", spec: "Bao 50kg tiêu chuẩn TCVN", d: "", r: "", c: "", qty: 50, unit: "Bao", price: 96000, note: "" },
+                    { id: "mat_3", type: "main", stt: "2", name: "Gạch ốp lát Porcelain 600x600", spec: "Xương đá đồng chất", d: "", r: "", c: "", qty: 65, unit: "m2", price: 265000, note: "" }
+                ]
+            }
+        ],
+        design: [
+            {
+                id: "tpl_des_1",
+                name: "THIẾT KẾ NỘI THẤT",
+                rows: [
+                    { id: "ds_1", type: "floor", stt: "I", name: "HỒ SƠ THIẾT KẾ KIẾN TRÚC & NỘI THẤT 3D", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" },
+                    { id: "ds_2", type: "main", stt: "1", name: "Thiết kế nội thất 2D + 3D + Kỹ thuật thi công", spec: "Khảo sát, mặt bằng 2D, phối cảnh 3D, hồ sơ triển khai chi tiết", d: "", r: "", c: "", qty: 110, unit: "m2", price: 220000, note: "" }
+                ]
+            }
+        ]
+    };
+}
+
+function createSampleProjects() {
+    const tpls = createDefaultTemplates();
+    return [
+        {
+            id: "proj_sample_1",
+            name: "Biệt thự Vinhomes Ocean Park - Căn HA02-18",
+            clientName: "Anh Trần Quốc Tuấn",
+            clientPhone: "0912345678",
+            clientAddress: "Căn HA02-18 Vinhomes Ocean Park, Gia Lâm, Hà Nội",
+            contractType: "thi_cong",
+            contractNumber: "01/2027/HĐKT-GAIIC",
+            hasVat: false,
+            vatPercent: 8,
+            depositPercent: 40,
+            createdAt: "2027-01-12",
+            activeVersionIndex: 0,
+            activeSheetIndex: 0,
+            versions: [{ id: "ver_1", name: "Báo giá lần 1", createdAt: "2027-01-12", discount: 0, sheets: JSON.parse(JSON.stringify(tpls.construction)) }],
+            contractHtml: "",
+            contractCustomized: false,
+            contractViewOverride: null,
+            transactions: [
+                { id: "tx_1", date: "2027-01-15", type: "income", amount: 45000000, category: "Tạm ứng Đợt 1", note: "Khách chuyển khoản Techcombank" },
+                { id: "tx_2", date: "2027-01-18", type: "expense", amount: 18500000, category: "Nhập ván MDF", note: "Thanh toán vật tư đợt 1" }
+            ]
+        }
+    ];
+}
+
+let appState = {
+    company: { ...DEFAULT_COMPANY },
+    contractTemplates: JSON.parse(JSON.stringify(DEFAULT_CONTRACT_TEMPLATES)),
+    templates: createDefaultTemplates(),
+    projects: createSampleProjects(),
+    activeView: "project_quote",
+    activeProjectId: "proj_sample_1",
+    expandedProjects: { "proj_sample_1": true },
+    templateEditorState: {
+        construction: { sheetIdx: 0 },
+        renovation: { sheetIdx: 0 },
+        finishing: { sheetIdx: 0 },
+        interior: { sheetIdx: 0 },
+        sanitary_wc: { sheetIdx: 0 },
+        materials: { sheetIdx: 0 },
+        design: { sheetIdx: 0 }
+    },
+    settings: {
+        hideZeroDimensions: false,
+        customContractTemplates: [],
+        customQuoteTemplates: [],
+        collapsedSidebarGroups: { info: false, quoteTpl: false, projects: false, finance: false }
+    }
+};
+
+function loadState() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+                appState = {
+                    ...appState,
+                    ...parsed,
+                    company: { ...DEFAULT_COMPANY, ...(parsed.company || {}) },
+                    contractTemplates: { ...DEFAULT_CONTRACT_TEMPLATES, ...(parsed.contractTemplates || {}) },
+                    templates: { ...createDefaultTemplates(), ...(parsed.templates || {}) },
+                    settings: { ...appState.settings, ...(parsed.settings || {}) }
+                };
+            }
+        }
+    } catch (e) { console.error(e); }
+    ensureBuiltInQuoteTemplates();
+}
+
+function saveState() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); }
+    catch (e) { showToast("Không thể lưu vào trình duyệt!", "error"); }
+}
+
+function uid(prefix = "id") {
+    return prefix + "_" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+}
+
+function formatMoney(num) {
+    const n = Number(num);
+    if (!n || isNaN(n)) return "0";
+    return Math.round(n).toLocaleString("vi-VN");
+}
+
+function formatNumber(num) {
+    const n = Number(num);
+    if (num === "" || num === null || num === undefined || isNaN(n) || n === 0) return "";
+    return Number(n.toFixed(3)).toString();
+}
+
+function parseNum(val) {
+    if (val === "" || val === null || val === undefined) return 0;
+    const cleaned = String(val).replace(/,/g, ".").replace(/[^0-9.-]/g, "");
+    const n = parseFloat(cleaned);
+    return isNaN(n) ? 0 : n;
+}
+
+function numberToVietnameseWords(number) {
+    number = Math.round(Number(number) || 0);
+    if (number === 0) return "Không đồng";
+    const units = ["", "nghìn", "triệu", "tỷ", "nghìn tỷ", "triệu tỷ"];
+    const digits = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"];
+    function readThreeDigits(num, full) {
+        let hundred = Math.floor(num / 100);
+        let ten = Math.floor((num % 100) / 10);
+        let unit = num % 10;
+        let res = "";
+        if (hundred > 0 || full) res += digits[hundred] + " trăm ";
+        if (ten > 1) {
+            res += digits[ten] + " mươi ";
+            if (unit === 1) res += "mốt ";
+            else if (unit === 5) res += "lăm ";
+            else if (unit > 0) res += digits[unit] + " ";
+        } else if (ten === 1) {
+            res += "mười ";
+            if (unit === 5) res += "lăm ";
+            else if (unit > 0) res += digits[unit] + " ";
+        } else if (ten === 0 && unit > 0) {
+            if (hundred > 0 || full) res += "lẻ ";
+            res += digits[unit] + " ";
+        }
+        return res.trim();
+    }
+    let groups = [];
+    while (number > 0) { groups.push(number % 1000); number = Math.floor(number / 1000); }
+    let words = [];
+    for (let i = groups.length - 1; i >= 0; i--) {
+        if (groups[i] > 0) {
+            let text = readThreeDigits(groups[i], i < groups.length - 1);
+            if (units[i]) text += " " + units[i];
+            words.push(text);
+        }
+    }
+    let result = words.join(" ").trim();
+    return result.charAt(0).toUpperCase() + result.slice(1) + " đồng chẵn./.";
+}
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return "";
+    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function showToast(message, type = "success") {
+    const container = document.getElementById("toast-container");
+    if (!container) return;
+    const toast = document.createElement("div");
+    const colors = { success: "bg-[#2F5D34] text-white border-[#1E3F22]", info: "bg-[#7C3A06] text-white border-[#542603]", error: "bg-red-700 text-white border-red-900" };
+    toast.className = `${colors[type] || colors.info} px-4 py-2.5 rounded-lg shadow-xl border text-xs font-semibold flex items-center gap-2 transition-all duration-300`;
+    toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+    container.appendChild(toast);
+    setTimeout(() => { toast.style.opacity = "0"; setTimeout(() => toast.remove(), 300); }, 2800);
+}
+
+function closeModal() {
+    const backdrop = document.getElementById("modal-backdrop");
+    const box = document.getElementById("modal-box");
+    if (backdrop) { backdrop.classList.add("hidden"); backdrop.classList.remove("flex"); }
+    if (box) box.innerHTML = "";
+}
+
+function recalcRowQuantity(row) {
+    if (row.type === "floor") return;
+    const d = parseNum(row.d), r = parseNum(row.r), c = parseNum(row.c);
+    const activeDims = [d, r, c].filter(v => v > 0);
+    if (activeDims.length > 0) {
+        const unit = (row.unit || "").trim().toLowerCase();
+        if (unit === "md" || unit === "m") {
+            row.qty = d > 0 ? d : activeDims.reduce((a, b) => a * b, 1);
+        } else {
+            row.qty = Number(activeDims.reduce((acc, v) => acc * v, 1).toFixed(3));
+        }
+    }
+}
+
+function getRowTotal(row) {
+    if (row.type === "floor") return 0;
+    return Math.round(parseNum(row.qty) * parseNum(row.price));
+}
+
+function getSheetSubtotal(sheet) {
+    if (!sheet || !Array.isArray(sheet.rows)) return 0;
+    return sheet.rows.reduce((sum, row) => sum + getRowTotal(row), 0);
+}
+
+function getVersionFinancials(project, version) {
+    const sheets = version?.sheets || [];
+    const subtotal = sheets.reduce((sum, sh) => sum + getSheetSubtotal(sh), 0);
+    const discount = parseNum(version?.discount || 0);
+    const afterDiscount = Math.max(0, subtotal - discount);
+    const hasVat = Boolean(project?.hasVat);
+    const vatPercent = hasVat ? parseNum(project?.vatPercent ?? appState.company.defaultVatPercent) : 0;
+    const vatAmount = hasVat ? Math.round(afterDiscount * vatPercent / 100) : 0;
+    const grandTotal = afterDiscount + vatAmount;
+    const depositPercent = parseNum(project?.depositPercent ?? appState.company.defaultDepositPercent);
+    const depositAmount = Math.round(grandTotal * depositPercent / 100);
+    return { subtotal, discount, afterDiscount, hasVat, vatPercent, vatAmount, grandTotal, depositPercent, depositAmount };
+}
+
+function reindexSheetSTT(sheet) {
+    const romanNumerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV"];
+    let floorIdx = 0, mainIdx = 0;
+    sheet.rows.forEach(row => {
+        if (row.type === "floor") { row.stt = romanNumerals[floorIdx] || String(floorIdx + 1); floorIdx++; mainIdx = 0; }
+        else if (row.type === "main") { mainIdx++; row.stt = String(mainIdx); }
+        else { row.stt = ""; }
+    });
+}
+
+function getActiveProject() {
+    return appState.projects.find(p => p.id === appState.activeProjectId) || appState.projects[0] || null;
+}
+
+function getAllContractTypes() {
+    const customList = Array.isArray(appState?.settings?.customContractTemplates) ? appState.settings.customContractTemplates : [];
+    return [
+        { key: "thi_cong", label: "Hợp đồng thi công", shortLabel: "Thi công", isBuiltIn: true },
+        { key: "thiet_ke", label: "Hợp đồng thiết kế", shortLabel: "Thiết kế", isBuiltIn: true },
+        ...customList.map(item => ({ key: item.key, label: item.label, shortLabel: item.shortLabel || item.label, isBuiltIn: false }))
+    ];
+}
+
+function getAllQuoteTemplateKeys() {
+    const customQuotes = Array.isArray(appState?.settings?.customQuoteTemplates) ? appState.settings.customQuoteTemplates : [];
+    return [
+        { key: "construction", label: "2.1.1 Báo giá tổng", desc: "Tổng hợp thi công xây dựng & nội thất", group: "thi_cong" },
+        { key: "renovation", label: "2.1.2 Báo giá cải tạo", desc: "Phá dỡ, xây trát, ốp lát, M&E", group: "thi_cong" },
+        { key: "finishing", label: "2.1.3 Báo giá hoàn thiện", desc: "Trần thạch cao, sơn bả, sàn, cửa", group: "thi_cong" },
+        { key: "interior", label: "2.1.4 Báo giá nội thất", desc: "Tủ bếp, tủ áo, giường, bàn ghế gỗ", group: "thi_cong" },
+        { key: "sanitary_wc", label: "2.1.5 Báo giá thiết bị WC", desc: "Sen vòi, lavabo, bồn cầu, phụ kiện", group: "thi_cong" },
+        { key: "materials", label: "2.1.6 Báo giá vật tư", desc: "Vật tư thô, vật tư điện nước, phụ kiện", group: "thi_cong" },
+        { key: "design", label: "2.2 Báo giá thiết kế", desc: "Kiến trúc, nội thất 3D, hồ sơ kỹ thuật", group: "thiet_ke" },
+        ...customQuotes.map(q => ({ key: q.key, label: q.label, desc: q.desc || "Bộ mẫu báo giá tự thêm", group: q.group || "all" }))
+    ];
+}
+
+function ensureBuiltInQuoteTemplates() {
+    if (!appState || !appState.templates) return;
+    const defaults = createDefaultTemplates();
+    Object.keys(defaults).forEach(k => {
+        if (!Array.isArray(appState.templates[k]) || appState.templates[k].length === 0) {
+            appState.templates[k] = defaults[k];
+        }
+    });
+}
+
+function getProjectMissingInfoWarnings(proj) {
+    const warnings = [];
+    if (!proj) return warnings;
+    if (!String(proj.clientName || "").trim()) warnings.push("tên khách hàng");
+    const digits = String(proj.clientPhone || "").replace(/\D/g, "");
+    if (!digits) warnings.push("SĐT khách hàng");
+    else if (digits.length !== 10) warnings.push("SĐT chưa đủ 10 số");
+    if (!String(proj.clientAddress || "").trim()) warnings.push("địa chỉ");
+    return warnings;
+}
+
+function getNextProjectContractNumber(contractType = "thi_cong", versionIndex = 0) {
+    const prefix = contractType === "thiet_ke" ? "HĐTK-GAIIC" : "HĐKT-GAIIC";
+    const year = new Date().getFullYear() >= 2027 ? new Date().getFullYear() : 2027;
+    let maxSeq = 0;
+    (appState.projects || []).forEach(p => {
+        const m = String(p.contractNumber || "").match(/^(\d{1,3})\//);
+        if (m) { const num = parseInt(m[1], 10); if (!isNaN(num) && num > maxSeq) maxSeq = num; }
+    });
+    const nextSeq = String(maxSeq + 1).padStart(2, "0");
+    return `${nextSeq}/${year}/${prefix}${versionIndex > 0 ? "-L" + (versionIndex + 1) : ""}`;
+}
+
+function syncContractNumberForVersion(proj, verIdx) {
+    if (!proj) return;
+    const cur = String(proj.contractNumber || "").trim();
+    if (!cur) { proj.contractNumber = getNextProjectContractNumber(proj.contractType, verIdx); return; }
+    const cleaned = cur.replace(/-L\d+$/i, "");
+    proj.contractNumber = verIdx > 0 ? `${cleaned}-L${verIdx + 1}` : cleaned;
+}
+
+function renderContractFromTemplate(project, overrideContractType = null) {
+    const cType = overrideContractType || project.contractType || "thi_cong";
+    const tpl = appState.contractTemplates[cType] || appState.contractTemplates.thi_cong;
+    const activeVer = project.versions[project.activeVersionIndex] || project.versions[0];
+    const fin = getVersionFinancials(project, activeVer);
+    const now = new Date();
+    const c = appState.company;
+    const map = {
+        "{{SO_HOP_DONG}}": escapeHtml(project.contractNumber || getNextProjectContractNumber(cType, project.activeVersionIndex || 0)),
+        "{{NGAY}}": String(now.getDate()).padStart(2, "0"),
+        "{{THANG}}": String(now.getMonth() + 1).padStart(2, "0"),
+        "{{NAM}}": String(now.getFullYear()),
+        "{{TEN_CONG_TRINH}}": escapeHtml(project.name || ""),
+        "{{TEN_KHACH_HANG}}": escapeHtml(project.clientName || "................................................"),
+        "{{SDT_KHACH_HANG}}": escapeHtml(project.clientPhone || "................................"),
+        "{{DIA_CHI_CONG_TRINH}}": escapeHtml(project.clientAddress || "................................................"),
+        "{{TEN_CONG_TY}}": escapeHtml(c.fullName),
+        "{{NGUOI_DAI_DIEN}}": escapeHtml(c.representative),
+        "{{CHUC_VU}}": escapeHtml(c.position),
+        "{{DIA_CHI_CONG_TY}}": escapeHtml(c.address),
+        "{{MA_SO_THUE}}": escapeHtml(c.taxCode),
+        "{{SDT_CONG_TY}}": escapeHtml(c.phone),
+        "{{TAI_KHOAN_NGAN_HANG}}": escapeHtml(c.bankAccount),
+        "{{TONG_TIEN_SO}}": formatMoney(fin.grandTotal),
+        "{{TONG_TIEN_CHU}}": numberToVietnameseWords(fin.grandTotal),
+        "{{TY_LE_TAM_UNG}}": String(fin.depositPercent),
+        "{{TIEN_TAM_UNG_SO}}": formatMoney(fin.depositAmount),
+        "{{TIEN_TAM_UNG_CHU}}": numberToVietnameseWords(fin.depositAmount)
+    };
+    let html = tpl.body;
+    Object.keys(map).forEach(key => { html = html.split(key).join(map[key]); });
+    return html;
+}
+
+/* SIDEBAR & NAVIGATION */
+function toggleSidebar() { const sb = document.getElementById("sidebar"); if (sb) sb.classList.toggle("hidden"); }
+
+function switchGlobalView(viewName, projectId = null) {
+    if (projectId) {
+        appState.activeProjectId = projectId;
+        appState.expandedProjects[projectId] = true;
+        const proj = appState.projects.find(p => p.id === projectId);
+        if (proj && viewName !== "project_contract") proj.contractViewOverride = null;
+    }
+    appState.activeView = viewName;
+    saveState();
+    renderSidebar();
+    renderMainWorkspace();
+}
+
+function openConstructionContractForDesignProject(projectId) {
+    const proj = appState.projects.find(p => p.id === projectId);
+    if (!proj) return;
+    appState.activeProjectId = projectId;
+    appState.expandedProjects[projectId] = true;
+    proj.contractViewOverride = "thi_cong";
+    appState.activeView = "project_contract";
+    saveState();
+    renderSidebar();
+    renderMainWorkspace();
+}
+
+function toggleProjectExpand(projectId) {
+    appState.expandedProjects[projectId] = !appState.expandedProjects[projectId];
+    if (appState.expandedProjects[projectId]) {
+        appState.activeProjectId = projectId;
+        if (!["project_quote", "project_contract"].includes(appState.activeView)) appState.activeView = "project_quote";
+    }
+    saveState();
+    renderSidebar();
+    renderMainWorkspace();
+}
+
+function toggleSidebarGroup(groupKey) {
+    if (!appState.settings.collapsedSidebarGroups) appState.settings.collapsedSidebarGroups = {};
+    appState.settings.collapsedSidebarGroups[groupKey] = !appState.settings.collapsedSidebarGroups[groupKey];
+    saveState();
+    renderSidebar();
+}
+
+const pendingProjectDeleteMap = {};
+function confirmDeleteProjectFromSidebar(projectId, btnEl) {
+    const proj = appState.projects.find(p => p.id === projectId);
+    if (!proj) return;
+    if (!pendingProjectDeleteMap[projectId]) {
+        pendingProjectDeleteMap[projectId] = true;
+        if (btnEl) {
+            const origText = btnEl.textContent;
+            btnEl.textContent = "Chắc chắn?";
+            btnEl.classList.remove("bg-white/85", "text-red-700");
+            btnEl.classList.add("bg-red-600", "text-white");
+            setTimeout(() => {
+                if (pendingProjectDeleteMap[projectId]) {
+                    delete pendingProjectDeleteMap[projectId];
+                    btnEl.textContent = origText;
+                    btnEl.classList.remove("bg-red-600", "text-white");
+                    btnEl.classList.add("bg-white/85", "text-red-700");
+                }
+            }, 3200);
+        }
+        showToast(`Bấm "Chắc chắn?" thêm lần nữa để xóa "${proj.name}"`, "info");
+        return;
+    }
+    delete pendingProjectDeleteMap[projectId];
+    const idx = appState.projects.findIndex(p => p.id === projectId);
+    if (idx === -1) return;
+    const removedName = appState.projects[idx].name;
+    appState.projects.splice(idx, 1);
+    delete appState.expandedProjects[projectId];
+    if (appState.activeProjectId === projectId) {
+        appState.activeProjectId = appState.projects[0]?.id || null;
+        if (!appState.activeProjectId && ["project_quote", "project_contract"].includes(appState.activeView)) appState.activeView = "finance_overview";
+    }
+    saveState();
+    renderSidebar();
+    renderMainWorkspace();
+    showToast(`Đã xóa công trình "${removedName}".`, "info");
+}
+
+function renderSidebar() {
+    const container = document.getElementById("sidebar-scroll");
+    if (!container) return;
+    const navBtnClass = (isActive) => isActive ? "bg-[#7C3A06] text-white font-semibold shadow-sm" : "text-[#3D2E22] hover:bg-[#D5C9B9] font-medium";
+    const collapsed = appState.settings.collapsedSidebarGroups || {};
+    const isGrpInfoOpen = !collapsed.info, isGrpQuoteTplOpen = !collapsed.quoteTpl, isGrpProjectsOpen = !collapsed.projects, isGrpFinanceOpen = !collapsed.finance;
+
+    let projectsHtml = appState.projects.length === 0
+        ? `<div class="text-xs text-[#7A6856] italic px-2 py-2">Chưa có công trình nào.</div>`
+        : appState.projects.map(proj => {
+            const isExpanded = Boolean(appState.expandedProjects[proj.id]);
+            const isProjSelected = appState.activeProjectId === proj.id && ["project_quote", "project_contract"].includes(appState.activeView);
+            const isDesignProj = proj.contractType === "thiet_ke";
+            const badgeColor = isDesignProj ? "bg-indigo-100 text-indigo-800 border-indigo-200" : "bg-amber-100 text-amber-900 border-amber-200";
+            const badgeText = isDesignProj ? "Thiết kế" : "Thi công";
+            const vatBadge = proj.hasVat ? `<span class="text-[9px] px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">VAT ${proj.vatPercent ?? 8}%</span>` : `<span class="text-[9px] px-1 py-0.2 rounded bg-stone-200 text-stone-700 font-medium">0 VAT</span>`;
+            const missingWarnings = getProjectMissingInfoWarnings(proj);
+            const activeVer = proj.versions[proj.activeVersionIndex] || proj.versions[0];
+            const fin = getVersionFinancials(proj, activeVer);
+            return `
+            <div class="rounded-lg border ${isProjSelected ? 'border-[#9C5214] bg-[#EFE8DD]' : 'border-[#CFC1B0] bg-[#EAE2D6]/60'} overflow-hidden">
+                <div class="flex items-center justify-between px-2.5 py-2 cursor-pointer hover:bg-[#DFD5C7] transition" onclick="toggleProjectExpand('${proj.id}')">
+                    <div class="min-w-0 flex-1 pr-1">
+                        <div class="flex items-center gap-1.5 mb-0.5 flex-wrap">
+                            <span class="text-[10px] px-1.5 py-0.2 rounded border font-semibold ${badgeColor}">${badgeText}</span>
+                            ${vatBadge}
+                            <span class="text-[10px] text-[#6E5C4B] font-medium">${formatMoney(fin.grandTotal)}đ</span>
+                            ${missingWarnings.length > 0 ? `<span title="Thiếu: ${escapeHtml(missingWarnings.join(', '))}" class="text-[9px] px-1 py-0.2 rounded bg-red-100 text-red-700 border border-red-200 font-bold">! Thiếu TT</span>` : ''}
+                        </div>
+                        <div class="text-xs font-bold text-[#2D1F14] truncate" title="${escapeHtml(proj.name)}">${escapeHtml(proj.name)}</div>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" onclick="event.stopPropagation(); openEditProjectModal('${proj.id}')" class="px-1.5 py-0.5 rounded bg-white/85 hover:bg-amber-100 text-[#6E3508] border border-[#C7B59F] text-[10px] font-semibold">Sửa</button>
+                        <button type="button" onclick="event.stopPropagation(); confirmDeleteProjectFromSidebar('${proj.id}', this)" class="px-1.5 py-0.5 rounded bg-white/85 hover:bg-red-100 text-red-700 border border-red-200 text-[10px] font-semibold">Xóa</button>
+                        <svg class="w-4 h-4 text-[#6E5C4B] transition-transform ${isExpanded ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                    </div>
+                </div>
+                ${isExpanded ? `
+                <div class="px-2 pb-2 pt-1 space-y-1 border-t border-[#D8CBB9] bg-[#F5EFE6]">
+                    <button type="button" onclick="switchGlobalView('project_quote', '${proj.id}')" class="w-full text-left px-2.5 py-1.5 rounded text-xs flex items-center justify-between transition ${navBtnClass(appState.activeProjectId === proj.id && appState.activeView === 'project_quote')}">
+                        <span>1. Báo giá (${proj.versions.length} lần)</span><span class="text-[10px] opacity-80">Bảng tính</span>
+                    </button>
+                    <button type="button" onclick="switchGlobalView('project_contract', '${proj.id}')" class="w-full text-left px-2.5 py-1.5 rounded text-xs flex items-center justify-between transition ${navBtnClass(appState.activeProjectId === proj.id && appState.activeView === 'project_contract' && !proj.contractViewOverride)}">
+                        <span>2. Hợp đồng (${isDesignProj ? 'Thiết kế' : 'Thi công'})</span><span class="text-[10px] opacity-80">A4</span>
+                    </button>
+                    ${isDesignProj ? `
+                    <button type="button" onclick="openConstructionContractForDesignProject('${proj.id}')" class="w-full text-left px-2.5 py-1.5 rounded text-xs flex items-center justify-between transition ${navBtnClass(appState.activeProjectId === proj.id && appState.activeView === 'project_contract' && proj.contractViewOverride === 'thi_cong')}">
+                        <span>↳ HĐ thi công</span><span class="text-[10px] opacity-80">A4</span>
+                    </button>` : ''}
+                </div>` : ''}
+            </div>`;
+        }).join("");
+
+    container.innerHTML = `
+        <div>
+            <button type="button" onclick="toggleSidebarGroup('info')" class="w-full px-2 mb-1.5 py-1 rounded hover:bg-[#D5C9B9] flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-[#6E3508]">
+                <span>I. Thông tin chung</span>
+                <svg class="w-3.5 h-3.5 transition-transform ${isGrpInfoOpen ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            ${isGrpInfoOpen ? `
+            <div class="space-y-1">
+                <button type="button" onclick="switchGlobalView('company_info')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 ${navBtnClass(appState.activeView === 'company_info')}">
+                    <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>1.1 Thông tin công ty</span>
+                </button>
+                <button type="button" onclick="switchGlobalView('contract_template')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'contract_template')}">
+                    <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>1.2 Mẫu hợp đồng</span></span>
+                    <span class="text-[10px] opacity-75">${getAllContractTypes().length} mẫu</span>
+                </button>
+                <div class="pt-0.5">
+                    <button type="button" onclick="toggleSidebarGroup('quoteTpl')" class="w-full text-left px-3 py-1.5 rounded-lg text-xs font-bold text-[#4A2203] hover:bg-[#D5C9B9] flex items-center justify-between">
+                        <span class="flex items-center gap-2"><span class="w-1.5 h-1.5 rounded-full bg-[#7C3A06]"></span><span>2. Mẫu Báo Giá</span></span>
+                        <svg class="w-3.5 h-3.5 transition-transform ${isGrpQuoteTplOpen ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                    </button>
+                    ${isGrpQuoteTplOpen ? `
+                    <div class="ml-3 pl-2 border-l border-dashed border-[#bfa88e] space-y-1 mt-1">
+                        <div class="px-2 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#6E3508]">2.1 Báo giá thi công &amp; vật tư</div>
+                        <button type="button" onclick="switchGlobalView('tpl_construction')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_construction')}"><span>2.1.1 Báo giá tổng</span><span class="text-[10px] opacity-75">Tổng hợp</span></button>
+                        <button type="button" onclick="switchGlobalView('tpl_renovation')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_renovation')}"><span>2.1.2 Báo giá cải tạo</span><span class="text-[10px] opacity-75">Cải tạo</span></button>
+                        <button type="button" onclick="switchGlobalView('tpl_finishing')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_finishing')}"><span>2.1.3 Báo giá hoàn thiện</span><span class="text-[10px] opacity-75">Hoàn thiện</span></button>
+                        <button type="button" onclick="switchGlobalView('tpl_interior')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_interior')}"><span>2.1.4 Báo giá nội thất</span><span class="text-[10px] opacity-75">Nội thất</span></button>
+                        <button type="button" onclick="switchGlobalView('tpl_sanitary_wc')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_sanitary_wc')}"><span>2.1.5 Báo giá thiết bị WC</span><span class="text-[10px] opacity-75">TB WC</span></button>
+                        <button type="button" onclick="switchGlobalView('tpl_materials')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_materials')}"><span>2.1.6 Báo giá vật tư</span><span class="text-[10px] opacity-75">Vật tư</span></button>
+                        <div class="pt-1 border-t border-dashed border-[#d8c7b3]"></div>
+                        <button type="button" onclick="switchGlobalView('tpl_design')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_design')}"><span>2.2 Báo giá thiết kế</span><span class="text-[10px] opacity-75">KT &amp; 3D</span></button>
+                        ${(appState.settings.customQuoteTemplates || []).map(cq => `
+                            <button type="button" onclick="switchGlobalView('tpl_custom_${cq.key}')" class="w-full text-left px-2.5 py-1.5 rounded-md text-xs flex items-center justify-between ${navBtnClass(appState.activeView === 'tpl_custom_' + cq.key)}">
+                                <span class="truncate">${escapeHtml(cq.label)}</span><span class="text-[10px] opacity-75">Tự thêm</span>
+                            </button>
+                        `).join('')}
+                        <button type="button" onclick="openAddCustomQuoteTemplate()" class="w-full text-left px-2.5 py-1 rounded-md text-[11px] font-bold text-[#6E3508] hover:bg-amber-100/80 flex items-center gap-1">+ Thêm mẫu báo giá</button>
+                    </div>` : ''}
+                </div>
+            </div>` : ''}
+        </div>
+        <div>
+            <div class="px-2 mb-1.5 flex items-center justify-between">
+                <button type="button" onclick="toggleSidebarGroup('projects')" class="flex items-center gap-1.5 py-1 rounded hover:bg-[#D5C9B9] px-1 text-[11px] font-extrabold uppercase tracking-wider text-[#6E3508]">
+                    <span>II. DỰ ÁN 2027</span>
+                    <svg class="w-3.5 h-3.5 transition-transform ${isGrpProjectsOpen ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                </button>
+                <button type="button" onclick="openNewProjectModal()" class="text-[11px] bg-[#7C3A06] hover:bg-[#5E2B04] text-white px-2 py-0.5 rounded font-semibold shadow-sm">+ Công trình mới</button>
+            </div>
+            ${isGrpProjectsOpen ? `<div class="space-y-2">${projectsHtml}</div>` : ''}
+        </div>
+        <div>
+            <button type="button" onclick="toggleSidebarGroup('finance')" class="w-full px-2 mb-1.5 py-1 rounded hover:bg-[#D5C9B9] flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-[#6E3508]">
+                <span>III. FINANCE</span>
+                <svg class="w-3.5 h-3.5 transition-transform ${isGrpFinanceOpen ? 'rotate-90' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+            </button>
+            ${isGrpFinanceOpen ? `
+            <div class="space-y-1">
+                <button type="button" onclick="switchGlobalView('finance_overview')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 ${navBtnClass(appState.activeView === 'finance_overview')}">
+                    <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>3.1 Tổng quan dòng tiền</span>
+                </button>
+                <button type="button" onclick="switchGlobalView('finance_ledger')" class="w-full text-left px-3 py-2 rounded-lg text-xs flex items-center gap-2 ${navBtnClass(appState.activeView === 'finance_ledger')}">
+                    <span class="w-1.5 h-1.5 rounded-full bg-current"></span><span>3.2 Thu chi theo công trình</span>
+                </button>
+            </div>` : ''}
+        </div>
+    `;
+}
+
+/* WORKSPACE ROUTER */
+function downloadAppSourceHTML() {
+    const clone = document.documentElement.cloneNode(true);
+    const sb = clone.querySelector("#sidebar-scroll");
+    if (sb) sb.innerHTML = "";
+    const ws = clone.querySelector("#workspace");
+    if (ws) ws.innerHTML = "";
+    const bc = clone.querySelector("#topbar-breadcrumb");
+    if (bc) bc.innerHTML = "";
+    const act = clone.querySelector("#topbar-actions");
+    if (act) act.innerHTML = "";
+    const tc = clone.querySelector("#toast-container");
+    if (tc) tc.innerHTML = "";
+    const htmlContent = "<!DOCTYPE html>\n" + clone.outerHTML;
+    const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "index.html";
+    a.click();
+    showToast("Đã tải file index.html sạch về máy! Kéo thả đè vào GitHub là xong.");
+}
+
+function renderMainWorkspace() {
+    const main = document.getElementById("workspace");
+    const breadcrumb = document.getElementById("topbar-breadcrumb");
+    const actions = document.getElementById("topbar-actions");
+    if (!main || !breadcrumb || !actions) return;
+    actions.innerHTML = "";
+
+    switch (appState.activeView) {
+        case "company_info":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>1.1 Thông tin công ty</span>`;
+            renderCompanyInfoView(main);
+            break;
+        case "contract_template":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>1.2 Mẫu hợp đồng</span>`;
+            renderContractTemplateView(main);
+            break;
+        case "tpl_construction":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.1.1 Báo giá tổng</span>`;
+            renderTemplateEditorView(main, "construction", "2.1.1 Mẫu Báo Giá Tổng");
+            break;
+        case "tpl_renovation":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.1.2 Báo giá cải tạo</span>`;
+            renderTemplateEditorView(main, "renovation", "2.1.2 Mẫu Báo Giá Cải Tạo");
+            break;
+        case "tpl_finishing":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.1.3 Báo giá hoàn thiện</span>`;
+            renderTemplateEditorView(main, "finishing", "2.1.3 Mẫu Báo Giá Hoàn Thiện");
+            break;
+        case "tpl_interior":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.1.4 Báo giá nội thất</span>`;
+            renderTemplateEditorView(main, "interior", "2.1.4 Mẫu Báo Giá Nội Thất");
+            break;
+        case "tpl_sanitary_wc":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.1.5 Báo giá thiết bị WC</span>`;
+            renderTemplateEditorView(main, "sanitary_wc", "2.1.5 Mẫu Báo Giá Thiết Bị WC");
+            break;
+        case "tpl_materials":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.1.6 Báo giá vật tư</span>`;
+            renderTemplateEditorView(main, "materials", "2.1.6 Mẫu Báo Giá Vật Tư");
+            break;
+        case "tpl_design":
+            breadcrumb.innerHTML = `<span>I. Thông tin chung</span> <span class="text-gray-400">/</span> <span>2.2 Báo giá thiết kế</span>`;
+            renderTemplateEditorView(main, "design", "2.2 Mẫu Báo Giá Thiết Kế");
+            break;
+        case "project_contract":
+            renderProjectContractView(main, breadcrumb, actions);
+            break;
+        case "finance_overview":
+            breadcrumb.innerHTML = `<span>III. FINANCE</span> <span class="text-gray-400">/</span> <span>3.1 Tổng quan dòng tiền</span>`;
+            renderFinanceOverviewView(main, actions);
+            break;
+        case "finance_ledger":
+            breadcrumb.innerHTML = `<span>III. FINANCE</span> <span class="text-gray-400">/</span> <span>3.2 Thu chi theo công trình</span>`;
+            renderFinanceLedgerView(main, actions);
+            break;
+        default:
+            if (appState.activeView && appState.activeView.startsWith("tpl_custom_")) {
+                const cKey = appState.activeView.replace("tpl_custom_", "");
+                const cq = (appState.settings.customQuoteTemplates || []).find(item => item.key === cKey);
+                breadcrumb.innerHTML = `<span>2. Mẫu Báo Giá</span> <span class="text-gray-400">/</span> <span>${escapeHtml(cq ? cq.label : 'Mẫu tự thêm')}</span>`;
+                renderTemplateEditorView(main, cKey, cq ? cq.label : "Mẫu Báo Giá Tự Thêm");
+            } else {
+                renderProjectQuoteView(main, breadcrumb, actions);
+            }
+            break;
+    }
+}
+
+/* 1.1 COMPANY INFO */
+function renderCompanyInfoView(container) {
+    const c = appState.company;
+    container.innerHTML = `
+        <div class="max-w-4xl mx-auto bg-white rounded-xl shadow-sm border border-[#D4C5B4] overflow-hidden">
+            <div class="bg-[#7C3A06] text-white px-6 py-4 flex items-center justify-between">
+                <div><h2 class="text-base font-bold">1.1 Hồ Sơ Pháp Nhân &amp; Thông Tin Công Ty</h2></div>
+                <button type="button" onclick="saveCompanyInfoForm()" class="bg-white text-[#7C3A06] hover:bg-amber-50 px-4 py-2 rounded-lg text-xs font-bold shadow">Lưu thông tin</button>
+            </div>
+            <form onsubmit="event.preventDefault(); saveCompanyInfoForm();" class="p-6 space-y-4 text-sm">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="md:col-span-2"><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên Công ty / Studio</label><input type="text" id="comp_fullName" value="${escapeHtml(c.fullName)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 font-semibold"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Mã số thuế</label><input type="text" id="comp_taxCode" value="${escapeHtml(c.taxCode)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Số điện thoại</label><input type="text" id="comp_phone" value="${escapeHtml(c.phone)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Người đại diện</label><input type="text" id="comp_representative" value="${escapeHtml(c.representative)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Chức vụ</label><input type="text" id="comp_position" value="${escapeHtml(c.position)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Email</label><input type="email" id="comp_email" value="${escapeHtml(c.email)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Website</label><input type="text" id="comp_website" value="${escapeHtml(c.website)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div class="md:col-span-2"><label class="block text-xs font-bold text-[#5C2B04] mb-1">Địa chỉ trụ sở</label><input type="text" id="comp_address" value="${escapeHtml(c.address)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div class="md:col-span-2"><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tài khoản ngân hàng</label><input type="text" id="comp_bankAccount" value="${escapeHtml(c.bankAccount)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tạm ứng mặc định (%)</label><input type="number" id="comp_defaultDepositPercent" value="${c.defaultDepositPercent}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">VAT mặc định (%)</label><input type="number" id="comp_defaultVatPercent" value="${c.defaultVatPercent}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                    <div class="md:col-span-2"><label class="block text-xs font-bold text-[#5C2B04] mb-1">Ghi chú cuối bảng Báo giá</label><textarea id="comp_quoteNote" rows="3" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2">${escapeHtml(c.quoteNote)}</textarea></div>
+                </div>
+            </form>
+        </div>`;
+}
+
+function saveCompanyInfoForm() {
+    appState.company.fullName = document.getElementById("comp_fullName").value.trim();
+    appState.company.shortName = appState.company.fullName;
+    appState.company.taxCode = document.getElementById("comp_taxCode").value.trim();
+    appState.company.phone = document.getElementById("comp_phone").value.trim();
+    appState.company.representative = document.getElementById("comp_representative").value.trim();
+    appState.company.position = document.getElementById("comp_position").value.trim();
+    appState.company.email = document.getElementById("comp_email").value.trim();
+    appState.company.website = document.getElementById("comp_website").value.trim();
+    appState.company.address = document.getElementById("comp_address").value.trim();
+    appState.company.bankAccount = document.getElementById("comp_bankAccount").value.trim();
+    appState.company.defaultDepositPercent = parseNum(document.getElementById("comp_defaultDepositPercent").value);
+    appState.company.defaultVatPercent = parseNum(document.getElementById("comp_defaultVatPercent").value);
+    appState.company.quoteNote = document.getElementById("comp_quoteNote").value;
+    saveState();
+    showToast("Đã lưu thông tin công ty!");
+}
+
+/* 1.2 CONTRACT TEMPLATES */
+let currentContractTplTab = "thi_cong";
+function switchContractTplTab(type) { currentContractTplTab = type; renderMainWorkspace(); }
+
+function openAddCustomContractTemplate() {
+    const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
+    modal.innerHTML = `
+        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between">
+            <h3 class="font-bold text-sm">+ Thêm Mẫu Hợp Đồng Riêng</h3>
+            <button type="button" onclick="closeModal()" class="text-white/80 hover:text-white text-lg">&times;</button>
+        </div>
+        <form onsubmit="event.preventDefault(); submitNewCustomContractTemplate();" class="p-5 space-y-3.5 text-sm">
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên mẫu hợp đồng *</label><input type="text" id="new_ctpl_label" required placeholder="VD: Hợp đồng cung cấp thiết bị..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp từ file (.txt, .html)</label><input type="file" accept=".txt,.html,.htm" onchange="previewUploadedContractFile(event)" class="w-full text-xs border border-[#C9B9A6] rounded-lg p-2 bg-[#FAF7F2]"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nội dung mẫu</label><textarea id="new_ctpl_content" rows="5" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs"></textarea></div>
+            <div class="flex justify-end gap-2 pt-2 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Tạo mẫu</button></div>
+        </form>`;
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+}
+
+function previewUploadedContractFile(event) {
+    const file = event.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+        document.getElementById("new_ctpl_content").value = String(e.target.result || "");
+        const n = document.getElementById("new_ctpl_label");
+        if (n && !n.value.trim()) n.value = file.name.replace(/\.[^/.]+$/, "");
+    };
+    reader.readAsText(file, "UTF-8");
+}
+
+function submitNewCustomContractTemplate() {
+    const label = document.getElementById("new_ctpl_label").value.trim(); if (!label) return;
+    const raw = document.getElementById("new_ctpl_content").value.trim();
+    const key = "custom_ct_" + Date.now().toString(36);
+    const bodyHtml = raw ? (/<[a-z][\s\S]*>/i.test(raw) ? raw : raw.split(/\r?\n/).map(l => `<p>${escapeHtml(l)}</p>`).join(""))
+        : `<div style="text-align:center;font-weight:bold;font-size:15pt;">${escapeHtml(label.toUpperCase())}</div><p>Số: {{SO_HOP_DONG}}</p><p>Khách hàng: <b>{{TEN_KHACH_HANG}}</b> - SĐT: {{SDT_KHACH_HANG}}</p><p>Giá trị: <b>{{TONG_TIEN_SO}} VNĐ</b> ({{TONG_TIEN_CHU}})</p>`;
+    appState.settings.customContractTemplates.push({ key, label, shortLabel: label });
+    appState.contractTemplates[key] = { title: label.toUpperCase(), body: bodyHtml };
+    currentContractTplTab = key;
+    saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
+    showToast(`Đã thêm mẫu "${label}"!`);
+}
+
+function importContractTemplateFromFile(event) {
+    const file = event.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+        const raw = String(e.target.result || "");
+        const editor = document.getElementById("contract-tpl-editor");
+        if (editor) {
+            editor.innerHTML = /<[a-z][\s\S]*>/i.test(raw) ? raw : raw.split(/\r?\n/).map(l => `<p>${escapeHtml(l)}</p>`).join("");
+            saveContractTemplate();
+            showToast(`Đã nạp từ "${file.name}"!`);
+        }
+    };
+    reader.readAsText(file, "UTF-8");
+    event.target.value = "";
+}
+
+function deleteCustomContractTemplate(key) {
+    appState.settings.customContractTemplates = (appState.settings.customContractTemplates || []).filter(i => i.key !== key);
+    delete appState.contractTemplates[key];
+    currentContractTplTab = "thi_cong";
+    saveState(); renderSidebar(); renderMainWorkspace();
+}
+
+function renderContractTemplateView(container) {
+    const allTypes = getAllContractTypes();
+    if (!appState.contractTemplates[currentContractTplTab]) currentContractTplTab = "thi_cong";
+    const tpl = appState.contractTemplates[currentContractTplTab];
+    const curObj = allTypes.find(t => t.key === currentContractTplTab) || allTypes[0];
+    const phs = ["{{SO_HOP_DONG}}", "{{NGAY}}", "{{THANG}}", "{{NAM}}", "{{TEN_CONG_TRINH}}", "{{TEN_KHACH_HANG}}", "{{SDT_KHACH_HANG}}", "{{DIA_CHI_CONG_TRINH}}", "{{TONG_TIEN_SO}}", "{{TONG_TIEN_CHU}}", "{{TY_LE_TAM_UNG}}", "{{TIEN_TAM_UNG_SO}}"];
+    container.innerHTML = `
+        <div class="max-w-5xl mx-auto space-y-4">
+            <div class="bg-white rounded-xl border border-[#D4C5B4] p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    ${allTypes.map(t => `<button type="button" onclick="switchContractTplTab('${t.key}')" class="px-3.5 py-2 rounded-lg text-xs font-bold ${currentContractTplTab === t.key ? 'bg-[#7C3A06] text-white' : 'bg-[#EFEAE1] text-[#4A2203]'}">${escapeHtml(t.label)}</button>`).join("")}
+                    <button type="button" onclick="openAddCustomContractTemplate()" class="px-3 py-2 rounded-lg text-xs font-bold bg-amber-100 text-[#6E3508] border border-amber-300">+ Thêm mẫu hợp đồng</button>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <label class="px-3 py-2 rounded-lg border border-[#C9B9A6] bg-[#FAF7F2] text-xs font-semibold cursor-pointer">Nạp file (.txt/.html)<input type="file" accept=".txt,.html,.htm" onchange="importContractTemplateFromFile(event)" class="hidden"></label>
+                    ${curObj && !curObj.isBuiltIn ? `<button type="button" onclick="deleteCustomContractTemplate('${curObj.key}')" class="px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs font-semibold">Xóa mẫu</button>` : ''}
+                    <button type="button" onclick="saveContractTemplate()" class="px-4 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold shadow">Lưu mẫu</button>
+                </div>
+            </div>
+            <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs">
+                <div class="font-bold mb-1">Từ khóa tự động điền (bấm để chèn):</div>
+                <div class="flex flex-wrap gap-1.5">${phs.map(p => `<button type="button" onclick="insertPlaceholder('${p}')" class="px-2 py-0.5 bg-white border border-amber-300 rounded font-mono text-[11px] text-[#7C3A06]">${p}</button>`).join("")}</div>
+            </div>
+            <div class="a4-sheet"><div id="contract-tpl-editor" contenteditable="true" class="contract-editor min-h-[250mm]">${tpl.body}</div></div>
+        </div>`;
+}
+
+function insertPlaceholder(ph) { const ed = document.getElementById("contract-tpl-editor"); if (ed) { ed.focus(); document.execCommand("insertText", false, ph); } }
+function saveContractTemplate() { const ed = document.getElementById("contract-tpl-editor"); if (ed) { appState.contractTemplates[currentContractTplTab].body = ed.innerHTML; saveState(); showToast("Đã lưu mẫu hợp đồng!"); } }
+
+/* 2. QUOTATION TEMPLATES */
+function openAddCustomQuoteTemplate() {
+    const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
+    modal.innerHTML = `
+        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">+ Thêm Bộ Mẫu Báo Giá Riêng</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
+        <form onsubmit="event.preventDefault(); submitNewCustomQuoteTemplate();" class="p-5 space-y-3.5 text-sm">
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên bộ mẫu báo giá *</label><input type="text" id="new_qtpl_label" required placeholder="VD: 2.3 Báo giá Nhôm kính..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Mô tả ngắn</label><input type="text" id="new_qtpl_desc" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp file (.csv/.txt) - Tên | Quy cách | ĐVT | Giá</label><input type="file" id="new_qtpl_file" accept=".csv,.txt,.tsv" class="w-full text-xs border border-[#C9B9A6] rounded-lg p-2 bg-[#FAF7F2]"></div>
+            <div class="flex justify-end gap-2 pt-2 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Tạo bộ mẫu</button></div>
+        </form>`;
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+}
+
+function parseQuoteRowsFromText(rawText) {
+    const lines = String(rawText || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const rows = [{ id: uid("r"), type: "floor", stt: "I", name: "DANH MỤC HẠNG MỤC NẠP TỪ FILE", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" }];
+    let idx = 1;
+    lines.forEach(line => {
+        const sep = line.includes("|") ? "|" : (line.includes("\t") ? "\t" : (line.includes(";") ? ";" : ","));
+        const parts = line.split(sep).map(p => p.trim());
+        if (!parts[0]) return;
+        rows.push({ id: uid("r"), type: "main", stt: String(idx++), name: parts[0], spec: parts[1] || "", d: "", r: "", c: "", qty: 1, unit: parts[2] || "m2", price: parseNum(parts[3] || 0), note: "" });
+    });
+    if (rows.length === 1) rows.push({ id: uid("r"), type: "main", stt: "1", name: "Hạng mục mẫu 1", spec: "", d: "", r: "", c: "", qty: 1, unit: "m2", price: 0, note: "" });
+    return rows;
+}
+
+function submitNewCustomQuoteTemplate() {
+    const label = document.getElementById("new_qtpl_label").value.trim(); if (!label) return;
+    const desc = document.getElementById("new_qtpl_desc").value.trim();
+    const fileInput = document.getElementById("new_qtpl_file");
+    const key = "q_" + Date.now().toString(36);
+    const done = (rows) => {
+        appState.settings.customQuoteTemplates.push({ key, label, desc: desc || "Bộ mẫu tự thêm", group: "all" });
+        appState.templates[key] = [{ id: uid("sh"), name: label.toUpperCase(), rows }];
+        appState.templateEditorState[key] = { sheetIdx: 0 };
+        appState.activeView = "tpl_custom_" + key;
+        saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
+        showToast(`Đã tạo bộ mẫu "${label}"!`);
+    };
+    if (fileInput?.files?.[0]) {
+        const reader = new FileReader();
+        reader.onload = e => done(parseQuoteRowsFromText(e.target.result));
+        reader.readAsText(fileInput.files[0], "UTF-8");
+    } else {
+        done([{ id: uid("r"), type: "floor", stt: "I", name: "HẠNG MỤC CHÍNH", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" }, { id: uid("r"), type: "main", stt: "1", name: "Tên hạng mục mẫu", spec: "", d: "", r: "", c: "", qty: 1, unit: "m2", price: 0, note: "" }]);
+    }
+}
+
+function importRowsIntoTemplate(templateKey, event) {
+    const file = event.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+        const imported = parseQuoteRowsFromText(e.target.result);
+        const sheets = appState.templates[templateKey];
+        const ed = appState.templateEditorState[templateKey] || { sheetIdx: 0 };
+        const sh = sheets[ed.sheetIdx] || sheets[0];
+        sh.rows = sh.rows.concat(imported);
+        reindexSheetSTT(sh); saveState(); renderMainWorkspace();
+        showToast(`Đã nạp thêm ${imported.length - 1} hạng mục!`);
+    };
+    reader.readAsText(file, "UTF-8");
+    event.target.value = "";
+}
+
+function deleteCustomQuoteTemplate(key) {
+    appState.settings.customQuoteTemplates = (appState.settings.customQuoteTemplates || []).filter(i => i.key !== key);
+    delete appState.templates[key];
+    appState.activeView = "tpl_construction";
+    saveState(); renderSidebar(); renderMainWorkspace();
+}
+
+function renderTemplateEditorView(container, templateKey, title) {
+    const sheets = appState.templates[templateKey] || createDefaultTemplates().construction;
+    if (!appState.templateEditorState[templateKey]) appState.templateEditorState[templateKey] = { sheetIdx: 0 };
+    const ed = appState.templateEditorState[templateKey];
+    if (ed.sheetIdx >= sheets.length) ed.sheetIdx = 0;
+    const currentSheet = sheets[ed.sheetIdx];
+    const isCustomTpl = !["construction", "renovation", "finishing", "interior", "sanitary_wc", "materials", "design"].includes(templateKey);
+    container.innerHTML = `
+        <div class="max-w-[1400px] mx-auto space-y-4">
+            <div class="bg-white rounded-xl border border-[#D4C5B4] p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div><h2 class="text-base font-bold text-[#4A2203]">${escapeHtml(title)}</h2><p class="text-xs text-[#6E5C4B]">Chỉnh sửa đơn giá &amp; quy cách vật tư chuẩn để nạp nhanh khi tạo công trình</p></div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <button type="button" onclick="tplAddRow('${templateKey}', 'floor')" class="px-3 py-1.5 rounded-lg bg-[#EFE4D4] text-[#5C2B04] text-xs font-bold border border-[#C9B59C]">+ Tầng / Nhóm</button>
+                    <button type="button" onclick="tplAddRow('${templateKey}', 'main')" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] text-white text-xs font-bold shadow-sm">+ Hạng mục</button>
+                    <button type="button" onclick="tplAddRow('${templateKey}', 'acc')" class="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-950 text-xs font-bold border border-amber-300">+ Phụ kiện</button>
+                    <label class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold cursor-pointer">Nạp file (.csv/.txt)<input type="file" accept=".csv,.txt,.tsv" onchange="importRowsIntoTemplate('${templateKey}', event)" class="hidden"></label>
+                    ${isCustomTpl ? `<button type="button" onclick="deleteCustomQuoteTemplate('${templateKey}')" class="px-3 py-1.5 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-bold">Xóa bộ mẫu</button>` : ''}
+                </div>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+                ${sheets.map((sh, idx) => `<div class="flex items-center rounded-lg overflow-hidden border ${idx === ed.sheetIdx ? 'border-[#7C3A06] bg-[#7C3A06] text-white' : 'border-[#C9B9A6] bg-white text-[#4A2203]'}"><button type="button" onclick="tplSwitchSheet('${templateKey}', ${idx})" class="px-3 py-1.5 text-xs font-bold">${escapeHtml(sh.name)}</button>${sheets.length > 1 ? `<button type="button" onclick="tplDeleteSheet('${templateKey}', ${idx})" class="px-2 py-1.5 text-xs">&times;</button>` : ''}</div>`).join("")}
+                <button type="button" onclick="tplAddSheet('${templateKey}')" class="px-3 py-1.5 rounded-lg border border-dashed border-[#8E6F52] text-xs font-bold text-[#6E3508] hover:bg-white">+ Thêm Sheet mẫu</button>
+            </div>
+            <div class="bg-white rounded-xl border border-[#D4C5B4] shadow-sm overflow-x-auto">${renderQuotationTableHTML(currentSheet, { mode: "template", templateKey })}</div>
+        </div>`;
+}
+
+function tplSwitchSheet(k, idx) { appState.templateEditorState[k].sheetIdx = idx; renderMainWorkspace(); }
+function tplAddSheet(k) {
+    const sheets = appState.templates[k];
+    const name = prompt("Tên Sheet mẫu mới:", `SHEET MẪU ${sheets.length + 1}`);
+    if (!name) return;
+    sheets.push({ id: uid("sh"), name: name.toUpperCase(), rows: [{ id: uid("r"), type: "floor", stt: "I", name: "HẠNG MỤC MỚI", spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" }] });
+    appState.templateEditorState[k].sheetIdx = sheets.length - 1;
+    saveState(); renderMainWorkspace();
+}
+function tplDeleteSheet(k, idx) { const sheets = appState.templates[k]; if (sheets.length <= 1) return; sheets.splice(idx, 1); appState.templateEditorState[k].sheetIdx = 0; saveState(); renderMainWorkspace(); }
+function tplAddRow(k, rowType) {
+    const sheet = appState.templates[k][appState.templateEditorState[k].sheetIdx];
+    sheet.rows.push({ id: uid("r"), type: rowType, stt: "", name: rowType === "floor" ? "TẦNG / KHU VỰC MỚI" : (rowType === "acc" ? "Phụ kiện đi kèm" : "Hạng mục mới"), spec: "", d: "", r: "", c: "", qty: rowType === "floor" ? "" : 1, unit: rowType === "floor" ? "" : (rowType === "acc" ? "Chiếc" : "m2"), price: rowType === "floor" ? "" : 0, note: "" });
+    reindexSheetSTT(sheet); saveState(); renderMainWorkspace();
+}
+
+/* SHARED TABLE RENDERER */
+function renderQuotationTableHTML(sheet, ctx) {
+    const rows = sheet?.rows || [];
+    const sheetTotal = getSheetSubtotal(sheet);
+    const unitOptions = ["m2", "m3", "md", "Chiếc", "Gói", "Bộ", "Cái", "Bậc", "Máy", "Thanh", "Tấm"];
+    const bodyHtml = rows.map((row, rIdx) => {
+        const isFloor = row.type === "floor", isAcc = row.type === "acc", rowTotal = getRowTotal(row);
+        const rowBg = isFloor ? "bg-[#E9DFD1] font-bold text-[#4A2203]" : (isAcc ? "bg-[#FAF7F2] text-[#4A3B30] italic" : "bg-white text-[#1E1813]");
+        const curUnit = String(row.unit || "").trim();
+        const hasCustomUnit = curUnit && !unitOptions.includes(curUnit);
+        const unitSelectHtml = `
+            <select onchange="handleUnitSelectChange('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, this)" class="unit-select cell-input text-center text-[11px] bg-transparent cursor-pointer font-medium">
+                <option value="" ${!curUnit ? 'selected' : ''}>--</option>
+                ${unitOptions.map(u => `<option value="${u}" ${curUnit === u ? 'selected' : ''}>${u}</option>`).join("")}
+                ${hasCustomUnit ? `<option value="${escapeHtml(curUnit)}" selected>${escapeHtml(curUnit)}</option>` : ''}
+                <option value="__CUSTOM__">+ Nhập khác...</option>
+            </select>
+            <span class="print-unit-text hidden text-[11px]">${escapeHtml(curUnit)}</span>`;
+        const insertActionsHtml = `<div class="no-print flex items-center justify-center gap-0.5 opacity-25 group-hover:opacity-100 transition-opacity">
+            <button type="button" onclick="handleRowAction('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'insert_above')" title="Chèn lên trên" class="px-1 py-0.5 text-[10px] rounded bg-amber-100 text-amber-900 font-bold">↑+</button>
+            <button type="button" onclick="handleRowAction('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'insert_acc_below')" title="Chèn phụ kiện dưới" class="px-1 py-0.5 text-[10px] rounded bg-blue-100 text-blue-900 font-bold">+↓</button>
+            <button type="button" onclick="handleRowAction('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'insert_main_below')" title="Chèn hạng mục dưới" class="px-1 py-0.5 text-[10px] rounded bg-emerald-100 text-emerald-900 font-bold">H+</button>
+            <button type="button" onclick="handleRowAction('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'delete')" title="Xóa dòng" class="px-1 py-0.5 text-[10px] rounded bg-red-100 text-red-700 font-bold">&times;</button>
+        </div>`;
+        if (isFloor) {
+            return `<tr class="group border-b border-[#B9A793] ${rowBg}"><td class="border-r border-[#B9A793] px-1.5 py-1.5 text-center font-bold text-xs">${escapeHtml(row.stt)}</td><td colspan="9" class="border-r border-[#B9A793] px-2 py-1"><input type="text" value="${escapeHtml(row.name)}" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'name', this.value)" class="cell-input font-bold uppercase text-xs text-[#4A2203]"></td><td class="px-1 py-1 text-center no-print">${insertActionsHtml}</td></tr>`;
+        }
+        const nameLineCount = Math.max(1, String(row.name || "").split("\n").length, Math.ceil(String(row.name || "").length / 26));
+        const specLineCount = Math.max(1, String(row.spec || "").split("\n").length, Math.ceil(String(row.spec || "").length / 32));
+        return `<tr class="group border-b border-[#D2C4B4] hover:bg-amber-50/40 ${rowBg} text-xs align-top">
+            <td class="border-r border-[#D2C4B4] px-1.5 py-1.5 text-center font-medium">${escapeHtml(row.stt)}</td>
+            <td class="border-r border-[#D2C4B4] px-1.5 py-1 min-w-[165px]">
+                <div class="flex items-start gap-1">${isAcc ? '<span class="text-amber-700 font-bold not-italic mr-1">↳</span>' : ''}
+                    <textarea rows="${nameLineCount}" oninput="autoGrowTextarea(this)" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'name', this.value)" class="cell-input resize-none overflow-hidden leading-snug ${isAcc ? 'text-[#524337]' : 'font-semibold'}">${escapeHtml(row.name)}</textarea>
+                    <div class="print-cell-text hidden ${isAcc ? 'text-[#524337]' : 'font-semibold'}">${escapeHtml(row.name)}</div>
+                </div>
+            </td>
+            <td class="border-r border-[#D2C4B4] px-1.5 py-1 min-w-[190px]">
+                <textarea rows="${specLineCount}" oninput="autoGrowTextarea(this)" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'spec', this.value)" class="cell-input resize-none overflow-hidden text-[11px] leading-snug text-[#4E4238]">${escapeHtml(row.spec)}</textarea>
+                <div class="print-cell-text hidden text-[11px] text-[#4E4238]">${escapeHtml(row.spec)}</div>
+            </td>
+            <td class="border-r border-[#D2C4B4] px-1 py-1 w-14 text-center"><input type="text" value="${formatNumber(row.d)}" oncontextmenu="event.preventDefault(); updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'd', '')" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'd', this.value)" class="cell-input text-center text-[11px]"></td>
+            <td class="border-r border-[#D2C4B4] px-1 py-1 w-14 text-center"><input type="text" value="${formatNumber(row.r)}" oncontextmenu="event.preventDefault(); updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'r', '')" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'r', this.value)" class="cell-input text-center text-[11px]"></td>
+            <td class="border-r border-[#D2C4B4] px-1 py-1 w-14 text-center"><input type="text" value="${formatNumber(row.c)}" oncontextmenu="event.preventDefault(); updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'c', '')" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'c', this.value)" class="cell-input text-center text-[11px]"></td>
+            <td class="border-r border-[#D2C4B4] px-1 py-1 w-16 text-center"><input type="text" value="${formatNumber(row.qty)}" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'qty', this.value)" class="cell-input text-center font-semibold text-[11px]"></td>
+            <td class="border-r border-[#D2C4B4] px-1 py-1 w-20 text-center">${unitSelectHtml}</td>
+            <td class="border-r border-[#D2C4B4] px-1 py-1 w-24 text-right"><input type="text" value="${formatMoney(row.price)}" onchange="updateCell('${ctx.mode}', '${ctx.templateKey || ''}', ${rIdx}, 'price', this.value)" class="cell-input text-right font-medium text-[11px]"></td>
+            <td class="border-r border-[#D2C4B4] px-2 py-1.5 w-28 text-right font-bold text-[#2D1F14] text-[11px]">${formatMoney(rowTotal)}</td>
+            <td class="px-1 py-1 text-center w-24 no-print">${insertActionsHtml}</td>
+        </tr>`;
+    }).join("");
+
+    return `
+        <table class="w-full border-collapse border border-[#A8927B]">
+            <thead>
+                <tr class="bg-[#7C3A06] text-white text-[11px] uppercase tracking-tight">
+                    <th class="border-r border-[#9E5B24] py-2 px-1.5 w-10 text-center">STT</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-2 text-left">Hạng mục</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-2 text-left">Quy cách vật liệu</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-1 w-14 text-center">Dài</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-1 w-14 text-center">R-Sâu</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-1 w-14 text-center">Cao</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-1 w-16 text-center">S.Lượng</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-1 w-20 text-center">Đ.Vị</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-2 w-24 text-right">Đơn giá</th>
+                    <th class="border-r border-[#9E5B24] py-2 px-2 w-28 text-right">Thành tiền</th>
+                    <th class="py-2 px-1 w-24 text-center no-print">Thao tác</th>
+                </tr>
+            </thead>
+            <tbody>${bodyHtml || `<tr><td colspan="11" class="text-center py-6 text-xs text-gray-500">Chưa có hạng mục nào.</td></tr>`}</tbody>
+            <tfoot>
+                <tr class="bg-[#F3ECE2] border-t-2 border-[#7C3A06] font-bold text-xs text-[#4A2203]">
+                    <td colspan="9" class="border-r border-[#B9A793] py-2 px-3 text-right uppercase">Cộng giá trị bảng (${escapeHtml(sheet.name)}):</td>
+                    <td class="border-r border-[#B9A793] py-2 px-2 text-right text-sm text-[#7C3A06]">${formatMoney(sheetTotal)}</td>
+                    <td class="no-print"></td>
+                </tr>
+            </tfoot>
+        </table>`;
+}
+
+function handleUnitSelectChange(mode, templateKey, rowIndex, selectEl) {
+    if (selectEl.value === "__CUSTOM__") {
+        const custom = prompt("Nhập đơn vị tính mới (VD: Tấn, Cuộn, Lô...):", "");
+        if (custom && custom.trim()) {
+            updateCell(mode, templateKey, rowIndex, "unit", custom.trim());
+        } else {
+            renderMainWorkspace();
+        }
+        return;
+    }
+    updateCell(mode, templateKey, rowIndex, "unit", selectEl.value);
+}
+
+function autoGrowTextarea(el) { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; }
+
+function getTargetSheet(mode, templateKey) {
+    if (mode === "template") return appState.templates[templateKey][appState.templateEditorState[templateKey]?.sheetIdx || 0];
+    const proj = getActiveProject();
+    const ver = proj.versions[proj.activeVersionIndex] || proj.versions[0];
+    return ver.sheets[proj.activeSheetIndex] || ver.sheets[0];
+}
+
+function updateCell(mode, templateKey, rowIndex, field, rawVal) {
+    const sheet = getTargetSheet(mode, templateKey);
+    if (!sheet || !sheet.rows[rowIndex]) return;
+    const row = sheet.rows[rowIndex];
+    if (["d", "r", "c"].includes(field)) { row[field] = rawVal === "" ? "" : parseNum(rawVal); recalcRowQuantity(row); }
+    else if (field === "qty") row.qty = parseNum(rawVal);
+    else if (field === "price") row.price = parseNum(rawVal);
+    else { row[field] = rawVal; if (field === "unit") recalcRowQuantity(row); }
+    saveState(); renderMainWorkspace(); if (mode === "project") renderSidebar();
+}
+
+function handleRowAction(mode, templateKey, rowIndex, action) {
+    const sheet = getTargetSheet(mode, templateKey);
+    if (!sheet) return;
+    const createBlankRow = (type) => ({ id: uid("r"), type, stt: "", name: type === "acc" ? "Phụ kiện đi kèm" : "Hạng mục mới", spec: "", d: "", r: "", c: "", qty: 1, unit: type === "acc" ? "Chiếc" : "m2", price: 0, note: "" });
+    if (action === "delete") sheet.rows.splice(rowIndex, 1);
+    else if (action === "insert_above") sheet.rows.splice(rowIndex, 0, createBlankRow("main"));
+    else if (action === "insert_acc_below") sheet.rows.splice(rowIndex + 1, 0, createBlankRow("acc"));
+    else if (action === "insert_main_below") sheet.rows.splice(rowIndex + 1, 0, createBlankRow("main"));
+    reindexSheetSTT(sheet); saveState(); renderMainWorkspace(); if (mode === "project") renderSidebar();
+}
+
+/* PROJECT QUOTATION WORKSPACE */
+function renderProjectQuoteView(container, breadcrumb, actions) {
+    const proj = getActiveProject();
+    if (!proj) {
+        breadcrumb.innerHTML = `<span>II. DỰ ÁN 2027</span>`;
+        container.innerHTML = `<div class="max-w-lg mx-auto mt-16 bg-white rounded-xl border border-[#D4C5B4] p-8 text-center shadow-sm"><h3 class="text-lg font-bold text-[#4A2203] mb-2">Chưa có công trình nào</h3><button type="button" onclick="openNewProjectModal()" class="px-5 py-2.5 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">+ Tạo Công Trình Mới</button></div>`;
+        return;
+    }
+    if (proj.activeVersionIndex >= proj.versions.length) proj.activeVersionIndex = 0;
+    const activeVer = proj.versions[proj.activeVersionIndex];
+    if (proj.activeSheetIndex >= activeVer.sheets.length) proj.activeSheetIndex = 0;
+    const activeSheet = activeVer.sheets[proj.activeSheetIndex];
+    const fin = getVersionFinancials(proj, activeVer);
+    const comp = appState.company;
+    const missingWarnings = getProjectMissingInfoWarnings(proj);
+
+    breadcrumb.innerHTML = `<span class="truncate max-w-[260px]">${escapeHtml(proj.name)}</span><span class="text-gray-400">/</span><span class="text-[#7C3A06]">1. Báo giá</span>`;
+    actions.innerHTML = `
+        <button type="button" onclick="exportProjectToExcel()" class="px-3 py-1.5 rounded-lg bg-[#217346] hover:bg-[#195936] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm">Xuất Excel (.xls)</button>
+        <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] hover:bg-[#5E2B04] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm">In / Xuất PDF</button>
+    `;
+
+    container.innerHTML = `
+        <div class="max-w-[1400px] mx-auto space-y-4">
+            ${missingWarnings.length > 0 ? `<div class="no-print bg-red-50 border border-red-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-red-800"><span><b>Lưu ý:</b> Công trình đang thiếu ${escapeHtml(missingWarnings.join(", "))}.</span><button type="button" onclick="openEditProjectModal('${proj.id}')" class="px-3 py-1 rounded bg-red-700 text-white font-bold">Bổ sung ngay</button></div>` : ''}
+            <div class="no-print bg-white rounded-xl border border-[#D4C5B4] p-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-xs font-bold text-[#5C2B04]">Phiên bản:</span>
+                    ${proj.versions.map((v, idx) => `<button type="button" onclick="projSwitchVersion(${idx})" class="px-3 py-1.5 rounded-lg text-xs font-bold ${idx === proj.activeVersionIndex ? 'bg-[#7C3A06] text-white' : 'bg-[#EFEAE1] text-[#4A2203]'}">${escapeHtml(v.name)}</button>`).join("")}
+                    <button type="button" onclick="projCloneVersion()" class="px-2.5 py-1.5 rounded-lg border border-dashed border-[#7C3A06] text-[#7C3A06] text-xs font-bold hover:bg-amber-50">+ Tạo bản mới</button>
+                </div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" onclick="projAddRow('floor')" class="px-2.5 py-1.5 rounded-lg bg-[#EFE4D4] text-[#5C2B04] text-xs font-bold border border-[#C9B59C]">+ Tầng</button>
+                    <button type="button" onclick="projAddRow('main')" class="px-2.5 py-1.5 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">+ Hạng mục</button>
+                    <button type="button" onclick="projAddRow('acc')" class="px-2.5 py-1.5 rounded-lg bg-amber-100 text-amber-950 text-xs font-bold border border-amber-300">+ Phụ kiện</button>
+                </div>
+            </div>
+
+            <div class="no-print flex items-center gap-1.5 flex-wrap">
+                ${activeVer.sheets.map((sh, idx) => `<div class="flex items-center rounded-lg overflow-hidden border ${idx === proj.activeSheetIndex ? 'border-[#7C3A06] bg-[#7C3A06] text-white' : 'border-[#C9B9A6] bg-white text-[#4A2203]'}"><button type="button" onclick="projSwitchSheet(${idx})" class="px-3 py-1.5 text-xs font-bold">${escapeHtml(sh.name)} (${formatMoney(getSheetSubtotal(sh))}đ)</button>${activeVer.sheets.length > 1 ? `<button type="button" onclick="projDeleteSheet(${idx})" class="px-2 py-1.5 text-xs">&times;</button>` : ''}</div>`).join("")}
+                <button type="button" onclick="projAddSheetModal()" class="px-3 py-1.5 rounded-lg border border-dashed border-[#8E6F52] text-xs font-bold text-[#6E3508] hover:bg-white">+ Thêm hạng mục lớn (Sheet)</button>
+            </div>
+
+            <div class="a4-sheet">
+                <div class="flex items-start justify-between border-b-2 border-[#7C3A06] pb-3 mb-4 gap-4">
+                    <div>
+                        <div class="font-extrabold text-sm text-[#7C3A06] uppercase">${escapeHtml(comp.fullName)}</div>
+                        <div class="text-[11px] text-gray-600 mt-0.5">Địa chỉ: ${escapeHtml(comp.address)}</div>
+                        <div class="text-[11px] text-gray-600">Hotline: ${escapeHtml(comp.phone)} • MST: ${escapeHtml(comp.taxCode)}</div>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <div class="text-lg font-extrabold text-[#4A2203] uppercase">BẢNG BÁO GIÁ</div>
+                        <div class="text-xs font-semibold text-[#7C3A06]">${escapeHtml(activeVer.name)} • ${escapeHtml(activeSheet.name)}</div>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-x-6 gap-y-1 text-xs mb-4 bg-[#FAF7F2] p-3 rounded border border-[#E2D6C5]">
+                    <div><b>Khách hàng:</b> ${escapeHtml(proj.clientName || "—")}</div>
+                    <div><b>Số điện thoại:</b> ${escapeHtml(proj.clientPhone || "—")}</div>
+                    <div class="col-span-2"><b>Công trình:</b> ${escapeHtml(proj.name)} — <b>Địa chỉ:</b> ${escapeHtml(proj.clientAddress || "—")}</div>
+                </div>
+
+                ${renderQuotationTableHTML(activeSheet, { mode: "project" })}
+
+                <div class="mt-4 flex flex-col md:flex-row justify-between gap-6">
+                    <div class="flex-1 text-[11px] text-gray-700 whitespace-pre-line leading-relaxed">
+                        <div class="font-bold text-[#4A2203] mb-1">Ghi chú:</div>
+                        ${escapeHtml(comp.quoteNote)}
+                    </div>
+                    <div class="w-full md:w-80 bg-[#FAF7F2] border border-[#D4C5B4] rounded-lg p-3 text-xs space-y-1.5">
+                        <div class="flex justify-between"><span>Tổng cộng các bảng (${activeVer.sheets.length} sheet):</span><b>${formatMoney(fin.subtotal)} đ</b></div>
+                        <div class="flex justify-between items-center">
+                            <span>Chiết khấu / Giảm trừ:</span>
+                            <input type="text" value="${formatMoney(fin.discount)}" onchange="projUpdateDiscount(this.value)" class="w-28 text-right border border-[#C9B9A6] rounded px-1.5 py-0.5 bg-white font-semibold">
+                        </div>
+                        ${fin.hasVat ? `<div class="flex justify-between text-emerald-800"><span>Thuế VAT (${fin.vatPercent}%):</span><b>${formatMoney(fin.vatAmount)} đ</b></div>` : ''}
+                        <div class="flex justify-between text-sm font-extrabold text-[#7C3A06] border-t border-[#C9B9A6] pt-1.5">
+                            <span>TỔNG THANH TOÁN:</span><span>${formatMoney(fin.grandTotal)} đ</span>
+                        </div>
+                        <div class="text-[11px] italic text-gray-600 pt-1">Bằng chữ: ${numberToVietnameseWords(fin.grandTotal)}</div>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+}
+
+function projSwitchVersion(idx) { const p = getActiveProject(); if (!p) return; p.activeVersionIndex = idx; p.activeSheetIndex = 0; syncContractNumberForVersion(p, idx); saveState(); renderSidebar(); renderMainWorkspace(); }
+function projCloneVersion() {
+    const p = getActiveProject(); if (!p) return;
+    const cur = p.versions[p.activeVersionIndex];
+    const nextIdx = p.versions.length;
+    p.versions.push({ id: uid("ver"), name: `Báo giá lần ${nextIdx + 1}`, createdAt: new Date().toISOString().slice(0, 10), discount: cur.discount || 0, sheets: JSON.parse(JSON.stringify(cur.sheets)) });
+    p.activeVersionIndex = nextIdx; p.activeSheetIndex = 0;
+    syncContractNumberForVersion(p, nextIdx);
+    saveState(); renderSidebar(); renderMainWorkspace();
+    showToast(`Đã tạo Báo giá lần ${nextIdx + 1}!`);
+}
+function projSwitchSheet(idx) { const p = getActiveProject(); if (!p) return; p.activeSheetIndex = idx; saveState(); renderMainWorkspace(); }
+function projDeleteSheet(idx) { const p = getActiveProject(); const ver = p.versions[p.activeVersionIndex]; if (ver.sheets.length <= 1) return; ver.sheets.splice(idx, 1); p.activeSheetIndex = 0; saveState(); renderSidebar(); renderMainWorkspace(); }
+function projAddSheetModal() {
+    const p = getActiveProject(); if (!p) return;
+    const allTpls = getAllQuoteTemplateKeys();
+    const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
+    modal.innerHTML = `
+        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">+ Thêm Hạng Mục Lớn (Sheet) Vào Báo Giá</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
+        <form onsubmit="event.preventDefault(); confirmProjAddSheet();" class="p-5 space-y-3.5 text-sm">
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên Sheet mới *</label><input type="text" id="new_proj_sheet_name" required placeholder="VD: THIẾT BỊ BẾP, PHỤ KIỆN..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp sẵn dữ liệu từ bộ mẫu</label>
+                <select id="new_proj_sheet_tpl" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 bg-white">
+                    <option value="">-- Tạo sheet trống --</option>
+                    ${allTpls.map(t => `<option value="${t.key}">${escapeHtml(t.label)}</option>`).join("")}
+                </select>
+            </div>
+            <div class="flex justify-end gap-2 pt-2 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Thêm Sheet</button></div>
+        </form>`;
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+}
+function confirmProjAddSheet() {
+    const p = getActiveProject(); if (!p) return;
+    const ver = p.versions[p.activeVersionIndex];
+    const name = document.getElementById("new_proj_sheet_name").value.trim().toUpperCase();
+    const tplKey = document.getElementById("new_proj_sheet_tpl").value;
+    let rows = [{ id: uid("r"), type: "floor", stt: "I", name: name, spec: "", d: "", r: "", c: "", qty: "", unit: "", price: "", note: "" }];
+    if (tplKey && appState.templates[tplKey]?.[0]) rows = JSON.parse(JSON.stringify(appState.templates[tplKey][0].rows));
+    ver.sheets.push({ id: uid("sh"), name, rows });
+    p.activeSheetIndex = ver.sheets.length - 1;
+    saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
+}
+function projAddRow(rowType) {
+    const p = getActiveProject(); if (!p) return;
+    const sheet = p.versions[p.activeVersionIndex].sheets[p.activeSheetIndex];
+    sheet.rows.push({ id: uid("r"), type: rowType, stt: "", name: rowType === "floor" ? "TẦNG / KHU VỰC MỚI" : (rowType === "acc" ? "Phụ kiện đi kèm" : "Hạng mục mới"), spec: "", d: "", r: "", c: "", qty: rowType === "floor" ? "" : 1, unit: rowType === "floor" ? "" : (rowType === "acc" ? "Chiếc" : "m2"), price: rowType === "floor" ? "" : 0, note: "" });
+    reindexSheetSTT(sheet); saveState(); renderMainWorkspace();
+}
+function projUpdateDiscount(val) {
+    const p = getActiveProject(); if (!p) return;
+    p.versions[p.activeVersionIndex].discount = parseNum(val);
+    saveState(); renderSidebar(); renderMainWorkspace();
+}
+
+function exportProjectToExcel() {
+    const p = getActiveProject(); if (!p) return;
+    const ver = p.versions[p.activeVersionIndex];
+    const fin = getVersionFinancials(p, ver);
+    const c = appState.company;
+    const cleanText = (v) => escapeHtml(String(v || "").replace(/^['"]+|['"]+$/g, "").trim()).replace(/\r?\n/g, "<br>");
+
+    let currentExcelRow = 8;
+    const sumCells = [];
+
+    const tablesHtml = ver.sheets.map(sh => {
+        const headerRowIdx = currentExcelRow;
+        const startDataRow = headerRowIdx + 1;
+        let rCursor = startDataRow;
+
+        const rowsHtml = sh.rows.map(r => {
+            const rowNum = rCursor++;
+            if (r.type === "floor") {
+                return `<tr style="background:#E9DFD1; font-weight:bold; color:#4A2203;">
+                    <td style="text-align:center;">${cleanText(r.stt)}</td>
+                    <td colspan="9">${cleanText(r.name)}</td>
+                </tr>`;
+            }
+            const dVal = parseNum(r.d) > 0 ? parseNum(r.d) : "";
+            const rVal = parseNum(r.r) > 0 ? parseNum(r.r) : "";
+            const cVal = parseNum(r.c) > 0 ? parseNum(r.c) : "";
+            const qtyVal = parseNum(r.qty) || 0;
+            const priceVal = parseNum(r.price) || 0;
+            const hasDims = (dVal !== "" || rVal !== "" || cVal !== "");
+            const unitLower = String(r.unit || "").trim().toLowerCase();
+            let qtyFormulaAttr = "";
+            if (hasDims) {
+                if (unitLower === "md" || unitLower === "m") {
+                    qtyFormulaAttr = ` x:fmla="=IF(D${rowNum}>0,D${rowNum},PRODUCT(D${rowNum}:F${rowNum}))"`;
+                } else {
+                    qtyFormulaAttr = ` x:fmla="=ROUND(IF(D${rowNum}>0,D${rowNum},1)*IF(E${rowNum}>0,E${rowNum},1)*IF(F${rowNum}>0,F${rowNum},1),3)"`;
+                }
+            }
+            return `<tr>
+                <td style="text-align:center;">${cleanText(r.stt)}</td>
+                <td style="font-weight:${r.type === 'acc' ? 'normal' : 'bold'}; font-style:${r.type === 'acc' ? 'italic' : 'normal'};">${r.type === 'acc' ? '↳ ' : ''}${cleanText(r.name)}</td>
+                <td>${cleanText(r.spec)}</td>
+                <td style="text-align:center; mso-number-format:'0.###';">${dVal}</td>
+                <td style="text-align:center; mso-number-format:'0.###';">${rVal}</td>
+                <td style="text-align:center; mso-number-format:'0.###';">${cVal}</td>
+                <td style="text-align:center; font-weight:bold; mso-number-format:'0.###';"${qtyFormulaAttr}>${qtyVal}</td>
+                <td style="text-align:center;">${cleanText(r.unit)}</td>
+                <td style="text-align:right; mso-number-format:'#,##0';">${priceVal}</td>
+                <td style="text-align:right; font-weight:bold; mso-number-format:'#,##0';" x:fmla="=ROUND(G${rowNum}*I${rowNum},0)">${getRowTotal(r)}</td>
+            </tr>`;
+        }).join("");
+
+        const endDataRow = rCursor - 1;
+        const totalRowIdx = rCursor;
+        sumCells.push(`J${totalRowIdx}`);
+        currentExcelRow = totalRowIdx + 3;
+
+        const sumFormula = endDataRow >= startDataRow ? ` x:fmla="=SUM(J${startDataRow}:J${endDataRow})"` : "";
+        return `
+            <tr><td colspan="10" style="font-weight:bold; font-size:12pt; color:#7C3A06; border:none; padding-top:10px;">HẠNG MỤC: ${cleanText(sh.name)}</td></tr>
+            <tr style="background:#FFFF00; font-weight:bold; text-align:center;">
+                <th style="width:45px;">STT</th>
+                <th style="width:220px;">Nội Dung / Hạng Mục</th>
+                <th style="width:280px;">Quy Cách Vật Liệu</th>
+                <th style="width:55px;">Dài</th>
+                <th style="width:55px;">R/Sâu</th>
+                <th style="width:55px;">Cao</th>
+                <th style="width:65px;">S.Lượng</th>
+                <th style="width:60px;">Đ.Vị</th>
+                <th style="width:105px;">Đơn Giá (VNĐ)</th>
+                <th style="width:120px;">Thành Tiền (VNĐ)</th>
+            </tr>
+            ${rowsHtml}
+            <tr style="background:#F3ECE2; font-weight:bold;">
+                <td colspan="9" style="text-align:right;">Cộng ${cleanText(sh.name)}:</td>
+                <td style="text-align:right; mso-number-format:'#,##0';"${sumFormula}>${getSheetSubtotal(sh)}</td>
+            </tr>
+            <tr><td colspan="10" style="border:none; height:10px;"></td></tr>`;
+    }).join("");
+
+    const grandFormula = sumCells.length > 0 ? ` x:fmla="=${sumCells.join("+")}"` : "";
+    const html = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+        <head>
+            <meta charset="UTF-8">
+            <style>
+                body, table, td, th { font-family: "Times New Roman", Times, serif; font-size: 11pt; }
+                table { border-collapse: collapse; }
+                td, th { border: 1px solid #333333; padding: 5px 6px; vertical-align: middle; }
+            </style>
+        </head>
+        <body>
+            <table>
+                <tr><td colspan="10" style="border:none; font-size:14pt; font-weight:bold; color:#7C3A06;">${cleanText(c.fullName)}</td></tr>
+                <tr><td colspan="10" style="border:none; font-size:10pt;">Địa chỉ: ${cleanText(c.address)} | MST: ${cleanText(c.taxCode)} | Hotline: ${cleanText(c.phone)}</td></tr>
+                <tr><td colspan="10" style="border:none; font-size:14pt; font-weight:bold; text-align:center; padding-top:8px;">BẢNG BÁO GIÁ CHI TIẾT (${cleanText(ver.name)})</td></tr>
+                <tr><td colspan="10" style="border:none; text-align:center; font-style:italic;">(Kèm theo hợp đồng số: ${cleanText(p.contractNumber)})</td></tr>
+                <tr><td colspan="10" style="border:none;"><b>Khách hàng:</b> ${cleanText(p.clientName)} | <b>Điện thoại:</b> ${cleanText(p.clientPhone)} | <b>Công trình:</b> ${cleanText(p.name)}</td></tr>
+                <tr><td colspan="10" style="border:none;"><b>Địa chỉ thi công:</b> ${cleanText(p.clientAddress)}</td></tr>
+                <tr><td colspan="10" style="border:none; height:8px;"></td></tr>
+                ${tablesHtml}
+                <tr style="background:#FFF3CD; font-weight:bold; font-size:12pt;">
+                    <td colspan="9" style="text-align:right;">TỔNG CỘNG GIÁ TRỊ BÁO GIÁ:</td>
+                    <td style="text-align:right; color:#7C3A06; mso-number-format:'#,##0';"${grandFormula}>${fin.subtotal}</td>
+                </tr>
+                ${fin.discount > 0 ? `<tr style="font-weight:bold;"><td colspan="9" style="text-align:right;">Chiết khấu / Giảm trừ:</td><td style="text-align:right; mso-number-format:'#,##0';">${fin.discount}</td></tr>` : ''}
+                ${fin.hasVat ? `<tr style="font-weight:bold;"><td colspan="9" style="text-align:right;">Thuế VAT (${fin.vatPercent}%):</td><td style="text-align:right; mso-number-format:'#,##0';">${fin.vatAmount}</td></tr>` : ''}
+                <tr style="background:#7C3A06; color:#FFFFFF; font-weight:bold; font-size:12pt;">
+                    <td colspan="9" style="text-align:right;">TỔNG THANH TOÁN:</td>
+                    <td style="text-align:right; mso-number-format:'#,##0';">${fin.grandTotal}</td>
+                </tr>
+                <tr><td colspan="10" style="border:none; font-style:italic; padding-top:6px;"><b>Bằng chữ:</b> ${numberToVietnameseWords(fin.grandTotal)}</td></tr>
+            </table>
+        </body>
+        </html>`;
+    const blob = new Blob(["\uFEFF" + html], { type: "application/vnd.ms-excel;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `BaoGia_${p.name.replace(/\s+/g, "_")}.xls`;
+    a.click();
+    showToast("Đã xuất file Excel có sẵn công thức & định dạng chuẩn!");
+}
+
+/* PROJECT CONTRACT VIEW */
+function renderProjectContractView(container, breadcrumb, actions) {
+    const proj = getActiveProject();
+    if (!proj) return;
+    const effectiveType = proj.contractViewOverride || proj.contractType || "thi_cong";
+    const contractHtml = (proj.contractCustomized && !proj.contractViewOverride && proj.contractHtml) ? proj.contractHtml : renderContractFromTemplate(proj, effectiveType);
+    breadcrumb.innerHTML = `<span class="truncate max-w-[260px]">${escapeHtml(proj.name)}</span><span class="text-gray-400">/</span><span class="text-[#7C3A06]">2. Hợp đồng</span>`;
+    actions.innerHTML = `
+        <button type="button" onclick="resetProjectContractFromTemplate()" class="px-3 py-1.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold">Cập nhật lại số tiền từ Báo giá</button>
+        <button type="button" onclick="saveProjectContractCustom()" class="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold">Lưu chỉnh sửa</button>
+        <button type="button" onclick="window.print()" class="px-3 py-1.5 rounded-lg bg-[#7C3A06] text-white text-xs font-bold shadow">In / Xuất PDF Hợp Đồng (A4)</button>
+    `;
+    container.innerHTML = `<div class="a4-sheet"><div id="project-contract-editor" contenteditable="true" class="contract-editor min-h-[260mm]">${contractHtml}</div></div>`;
+}
+
+function saveProjectContractCustom() {
+    const proj = getActiveProject(); const ed = document.getElementById("project-contract-editor");
+    if (!proj || !ed) return;
+    proj.contractHtml = ed.innerHTML; proj.contractCustomized = true;
+    saveState(); showToast("Đã lưu nội dung hợp đồng!");
+}
+function resetProjectContractFromTemplate() {
+    const proj = getActiveProject(); if (!proj) return;
+    proj.contractCustomized = false; proj.contractHtml = "";
+    saveState(); renderMainWorkspace(); showToast("Đã đồng bộ lại số liệu mới nhất từ Báo giá!");
+}
+
+/* NEW & EDIT PROJECT MODALS */
+function openNewProjectModal() {
+    const allContracts = getAllContractTypes();
+    const allQuotes = getAllQuoteTemplateKeys();
+    const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
+    modal.innerHTML = `
+        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">+ Tạo Công Trình Mới</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
+        <form onsubmit="event.preventDefault(); submitNewProject();" class="p-5 space-y-3 text-sm max-h-[85vh] overflow-y-auto">
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Loại hợp đồng</label>
+                    <select id="np_contractType" class="w-full border border-[#C9B9A6] rounded-lg px-2.5 py-2 bg-white text-xs font-semibold">
+                        ${allContracts.map(c => `<option value="${c.key}">${escapeHtml(c.label)}</option>`).join("")}
+                    </select>
+                </div>
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Thuế VAT</label>
+                    <div class="flex items-center gap-2">
+                        <select id="np_hasVat" onchange="document.getElementById('np_vatPercent').disabled = (this.value === '0')" class="border border-[#C9B9A6] rounded-lg px-2 py-2 bg-white text-xs font-semibold">
+                            <option value="0">Không VAT</option><option value="1">Có VAT</option>
+                        </select>
+                        <input type="number" id="np_vatPercent" value="${appState.company.defaultVatPercent}" disabled class="w-16 border border-[#C9B9A6] rounded-lg px-2 py-2 text-xs text-center">
+                    </div>
+                </div>
+            </div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên công trình *</label><input type="text" id="np_name" required placeholder="VD: Biệt thự Ecopark - Anh Hùng" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên Khách hàng</label><input type="text" id="np_clientName" placeholder="Anh/Chị..." class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Số điện thoại (10 số)</label><input type="text" id="np_clientPhone" placeholder="09xxxxxxxx" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            </div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Địa chỉ công trình</label><input type="text" id="np_clientAddress" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Nạp bảng giá khởi tạo từ bộ mẫu</label>
+                <select id="np_quoteTpl" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 bg-white text-xs font-semibold">
+                    ${allQuotes.map(q => `<option value="${q.key}">${escapeHtml(q.label)} — ${escapeHtml(q.desc)}</option>`).join("")}
+                </select>
+            </div>
+            <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold shadow">Tạo Công Trình Mới</button></div>
+        </form>`;
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+}
+
+function submitNewProject() {
+    const name = document.getElementById("np_name").value.trim(); if (!name) return;
+    const contractType = document.getElementById("np_contractType").value;
+    const hasVat = document.getElementById("np_hasVat").value === "1";
+    const vatPercent = parseNum(document.getElementById("np_vatPercent").value);
+    const tplKey = document.getElementById("np_quoteTpl").value || "construction";
+    const initialSheets = JSON.parse(JSON.stringify(appState.templates[tplKey] || createDefaultTemplates().construction));
+    const newProj = {
+        id: uid("proj"),
+        name,
+        clientName: document.getElementById("np_clientName").value.trim(),
+        clientPhone: document.getElementById("np_clientPhone").value.trim(),
+        clientAddress: document.getElementById("np_clientAddress").value.trim(),
+        contractType,
+        contractNumber: getNextProjectContractNumber(contractType, 0),
+        hasVat,
+        vatPercent,
+        depositPercent: appState.company.defaultDepositPercent,
+        createdAt: new Date().toISOString().slice(0, 10),
+        activeVersionIndex: 0,
+        activeSheetIndex: 0,
+        versions: [{ id: uid("ver"), name: "Báo giá lần 1", createdAt: new Date().toISOString().slice(0, 10), discount: 0, sheets: initialSheets }],
+        contractHtml: "",
+        contractCustomized: false,
+        contractViewOverride: null,
+        transactions: []
+    };
+    appState.projects.unshift(newProj);
+    appState.activeProjectId = newProj.id;
+    appState.expandedProjects[newProj.id] = true;
+    appState.activeView = "project_quote";
+    saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
+    showToast(`Đã tạo công trình "${name}"!`);
+}
+
+function openEditProjectModal(projectId) {
+    const p = appState.projects.find(item => item.id === projectId); if (!p) return;
+    const allContracts = getAllContractTypes();
+    const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
+    modal.innerHTML = `
+        <div class="bg-[#7C3A06] text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">Sửa Thông Tin Công Trình</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
+        <form onsubmit="event.preventDefault(); submitEditProject('${p.id}');" class="p-5 space-y-3 text-sm">
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Tên công trình *</label><input type="text" id="ep_name" required value="${escapeHtml(p.name)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Loại hợp đồng</label><select id="ep_contractType" class="w-full border border-[#C9B9A6] rounded-lg px-2 py-2 bg-white text-xs">${allContracts.map(c => `<option value="${c.key}" ${p.contractType === c.key ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join("")}</select></div>
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Số hợp đồng</label><input type="text" id="ep_contractNumber" value="${escapeHtml(p.contractNumber || '')}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 text-xs"></div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Khách hàng</label><input type="text" id="ep_clientName" value="${escapeHtml(p.clientName || '')}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Số điện thoại</label><input type="text" id="ep_clientPhone" value="${escapeHtml(p.clientPhone || '')}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            </div>
+            <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">Địa chỉ</label><input type="text" id="ep_clientAddress" value="${escapeHtml(p.clientAddress || '')}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div class="grid grid-cols-3 gap-3">
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">VAT</label><select id="ep_hasVat" class="w-full border border-[#C9B9A6] rounded-lg px-2 py-2 bg-white text-xs"><option value="0" ${!p.hasVat ? 'selected' : ''}>Không VAT</option><option value="1" ${p.hasVat ? 'selected' : ''}>Có VAT</option></select></div>
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">% VAT</label><input type="number" id="ep_vatPercent" value="${p.vatPercent ?? 8}" class="w-full border border-[#C9B9A6] rounded-lg px-2 py-2 text-xs"></div>
+                <div><label class="block text-xs font-bold text-[#5C2B04] mb-1">% Tạm ứng</label><input type="number" id="ep_depositPercent" value="${p.depositPercent ?? 40}" class="w-full border border-[#C9B9A6] rounded-lg px-2 py-2 text-xs"></div>
+            </div>
+            <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Lưu thay đổi</button></div>
+        </form>`;
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+}
+
+function submitEditProject(projectId) {
+    const p = appState.projects.find(item => item.id === projectId); if (!p) return;
+    p.name = document.getElementById("ep_name").value.trim();
+    p.contractType = document.getElementById("ep_contractType").value;
+    p.contractNumber = document.getElementById("ep_contractNumber").value.trim();
+    p.clientName = document.getElementById("ep_clientName").value.trim();
+    p.clientPhone = document.getElementById("ep_clientPhone").value.trim();
+    p.clientAddress = document.getElementById("ep_clientAddress").value.trim();
+    p.hasVat = document.getElementById("ep_hasVat").value === "1";
+    p.vatPercent = parseNum(document.getElementById("ep_vatPercent").value);
+    p.depositPercent = parseNum(document.getElementById("ep_depositPercent").value);
+    saveState(); closeModal(); renderSidebar(); renderMainWorkspace();
+    showToast("Đã cập nhật thông tin công trình!");
+}
+
+/* III. FINANCE VIEWS */
+function renderFinanceOverviewView(container) {
+    let totalContract = 0, totalIncome = 0, totalExpense = 0;
+    const rows = appState.projects.map(p => {
+        const fin = getVersionFinancials(p, p.versions[p.activeVersionIndex] || p.versions[0]);
+        const inc = (p.transactions || []).filter(t => t.type === "income").reduce((s, t) => s + parseNum(t.amount), 0);
+        const exp = (p.transactions || []).filter(t => t.type === "expense").reduce((s, t) => s + parseNum(t.amount), 0);
+        totalContract += fin.grandTotal; totalIncome += inc; totalExpense += exp;
+        return `<tr class="border-b border-[#E5DACB] hover:bg-amber-50/40 text-xs">
+            <td class="p-3 font-bold text-[#4A2203]">${escapeHtml(p.name)}</td>
+            <td class="p-3">${escapeHtml(p.clientName || "—")}</td>
+            <td class="p-3 text-right font-semibold">${formatMoney(fin.grandTotal)} đ</td>
+            <td class="p-3 text-right text-emerald-700 font-bold">${formatMoney(inc)} đ</td>
+            <td class="p-3 text-right text-amber-800 font-bold">${formatMoney(Math.max(0, fin.grandTotal - inc))} đ</td>
+            <td class="p-3 text-right text-red-700 font-semibold">${formatMoney(exp)} đ</td>
+            <td class="p-3 text-right font-extrabold ${inc - exp >= 0 ? 'text-emerald-800' : 'text-red-700'}">${formatMoney(inc - exp)} đ</td>
+        </tr>`;
+    }).join("");
+
+    container.innerHTML = `
+        <div class="max-w-6xl mx-auto space-y-5">
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div class="bg-white p-4 rounded-xl border border-[#D4C5B4] shadow-sm"><div class="text-xs text-gray-500 font-semibold">Tổng giá trị Hợp đồng</div><div class="text-xl font-extrabold text-[#4A2203] mt-1">${formatMoney(totalContract)} đ</div></div>
+                <div class="bg-white p-4 rounded-xl border border-[#D4C5B4] shadow-sm"><div class="text-xs text-gray-500 font-semibold">Tổng Đã Thu</div><div class="text-xl font-extrabold text-emerald-700 mt-1">${formatMoney(totalIncome)} đ</div></div>
+                <div class="bg-white p-4 rounded-xl border border-[#D4C5B4] shadow-sm"><div class="text-xs text-gray-500 font-semibold">Còn Phải Thu</div><div class="text-xl font-extrabold text-amber-700 mt-1">${formatMoney(Math.max(0, totalContract - totalIncome))} đ</div></div>
+                <div class="bg-white p-4 rounded-xl border border-[#D4C5B4] shadow-sm"><div class="text-xs text-gray-500 font-semibold">Lợi Nhuận Thực Tế (Thu - Chi)</div><div class="text-xl font-extrabold text-[#7C3A06] mt-1">${formatMoney(totalIncome - totalExpense)} đ</div></div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#D4C5B4] shadow-sm overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead><tr class="bg-[#7C3A06] text-white text-xs">
+                        <th class="p-3">Công trình</th><th class="p-3">Khách hàng</th><th class="p-3 text-right">Giá trị HĐ</th><th class="p-3 text-right">Đã thu</th><th class="p-3 text-right">Còn phải thu</th><th class="p-3 text-right">Tổng chi</th><th class="p-3 text-right">Chênh lệch</th>
+                    </tr></thead>
+                    <tbody>${rows || `<tr><td colspan="7" class="p-6 text-center text-xs text-gray-500">Chưa có dữ liệu dự án.</td></tr>`}</tbody>
+                </table>
+            </div>
+        </div>`;
+}
+
+let ledgerFilterProjectId = "ALL";
+function renderFinanceLedgerView(container) {
+    const list = ledgerFilterProjectId === "ALL" ? appState.projects : appState.projects.filter(p => p.id === ledgerFilterProjectId);
+    let allTx = [];
+    list.forEach(p => (p.transactions || []).forEach(tx => allTx.push({ ...tx, projectId: p.id, projectName: p.name })));
+    allTx.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+    container.innerHTML = `
+        <div class="max-w-5xl mx-auto space-y-4">
+            <div class="bg-white p-4 rounded-xl border border-[#D4C5B4] flex flex-wrap items-center justify-between gap-3 shadow-sm">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-bold text-[#5C2B04]">Lọc công trình:</span>
+                    <select onchange="ledgerFilterProjectId = this.value; renderMainWorkspace();" class="border border-[#C9B9A6] rounded-lg px-3 py-1.5 text-xs bg-white font-semibold">
+                        <option value="ALL" ${ledgerFilterProjectId === 'ALL' ? 'selected' : ''}>Tất cả công trình</option>
+                        ${appState.projects.map(p => `<option value="${p.id}" ${ledgerFilterProjectId === p.id ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join("")}
+                    </select>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button type="button" onclick="openAddTransactionModal('income')" class="px-3.5 py-2 rounded-lg bg-emerald-700 text-white text-xs font-bold shadow">+ Phiếu Thu (+)</button>
+                    <button type="button" onclick="openAddTransactionModal('expense')" class="px-3.5 py-2 rounded-lg bg-red-700 text-white text-xs font-bold shadow">- Phiếu Chi (-)</button>
+                </div>
+            </div>
+            <div class="bg-white rounded-xl border border-[#D4C5B4] shadow-sm overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead><tr class="bg-[#7C3A06] text-white"><th class="p-3">Ngày</th><th class="p-3">Công trình</th><th class="p-3">Loại</th><th class="p-3">Nội dung</th><th class="p-3 text-right">Số tiền</th><th class="p-3 text-center">Xóa</th></tr></thead>
+                    <tbody>${allTx.map(tx => `<tr class="border-b border-[#E5DACB] hover:bg-amber-50/30">
+                        <td class="p-3">${escapeHtml(tx.date)}</td>
+                        <td class="p-3 font-semibold">${escapeHtml(tx.projectName)}</td>
+                        <td class="p-3"><span class="px-2 py-0.5 rounded font-bold ${tx.type === 'income' ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">${tx.type === 'income' ? 'Thu (+)' : 'Chi (-)'}</span></td>
+                        <td class="p-3"><b>${escapeHtml(tx.category)}</b>${tx.note ? ` — <span class="text-gray-600">${escapeHtml(tx.note)}</span>` : ''}</td>
+                        <td class="p-3 text-right font-bold ${tx.type === 'income' ? 'text-emerald-700' : 'text-red-700'}">${tx.type === 'income' ? '+' : '-'}${formatMoney(tx.amount)} đ</td>
+                        <td class="p-3 text-center"><button type="button" onclick="deleteTransaction('${tx.projectId}', '${tx.id}')" class="text-red-600 font-bold px-2">&times;</button></td>
+                    </tr>`).join("") || `<tr><td colspan="6" class="p-6 text-center text-gray-500">Chưa có giao dịch thu chi nào.</td></tr>`}</tbody>
+                </table>
+            </div>
+        </div>`;
+}
+
+function openAddTransactionModal(type) {
+    if (appState.projects.length === 0) { showToast("Hãy tạo công trình trước!", "error"); return; }
+    const modal = document.getElementById("modal-box"), backdrop = document.getElementById("modal-backdrop");
+    modal.innerHTML = `
+        <div class="${type === 'income' ? 'bg-emerald-800' : 'bg-red-800'} text-white px-5 py-3.5 flex items-center justify-between"><h3 class="font-bold text-sm">${type === 'income' ? '+ Lập Phiếu Thu Tiền Khách' : '- Lập Phiếu Chi Vật Tư / Nhân Công'}</h3><button type="button" onclick="closeModal()" class="text-white/80 text-lg">&times;</button></div>
+        <form onsubmit="event.preventDefault(); submitNewTransaction('${type}');" class="p-5 space-y-3 text-sm">
+            <div><label class="block text-xs font-bold mb-1">Công trình *</label><select id="tx_projectId" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 bg-white">${appState.projects.map(p => `<option value="${p.id}" ${p.id === appState.activeProjectId ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join("")}</select></div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-bold mb-1">Ngày</label><input type="date" id="tx_date" value="${new Date().toISOString().slice(0, 10)}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+                <div><label class="block text-xs font-bold mb-1">Số tiền (VNĐ) *</label><input type="number" id="tx_amount" required min="1" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2 font-bold"></div>
+            </div>
+            <div><label class="block text-xs font-bold mb-1">Hạng mục thu / chi *</label><input type="text" id="tx_category" required placeholder="${type === 'income' ? 'VD: Tạm ứng Đợt 1' : 'VD: Nhập gỗ MDF, trả thợ...'}" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div><label class="block text-xs font-bold mb-1">Ghi chú</label><input type="text" id="tx_note" class="w-full border border-[#C9B9A6] rounded-lg px-3 py-2"></div>
+            <div class="flex justify-end gap-2 pt-3 border-t"><button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg border text-xs font-semibold">Hủy</button><button type="submit" class="px-5 py-2 rounded-lg bg-[#7C3A06] text-white text-xs font-bold">Lưu phiếu</button></div>
+        </form>`;
+    backdrop.classList.remove("hidden"); backdrop.classList.add("flex");
+}
+
+function submitNewTransaction(type) {
+    const projId = document.getElementById("tx_projectId").value;
+    const proj = appState.projects.find(p => p.id === projId); if (!proj) return;
+    if (!Array.isArray(proj.transactions)) proj.transactions = [];
+    proj.transactions.push({
+        id: uid("tx"),
+        date: document.getElementById("tx_date").value,
+        type,
+        amount: parseNum(document.getElementById("tx_amount").value),
+        category: document.getElementById("tx_category").value.trim(),
+        note: document.getElementById("tx_note").value.trim()
+    });
+    saveState(); closeModal(); renderMainWorkspace();
+    showToast("Đã lưu phiếu thu chi!");
+}
+
+function deleteTransaction(projId, txId) {
+    const p = appState.projects.find(item => item.id === projId); if (!p) return;
+    p.transactions = (p.transactions || []).filter(t => t.id !== txId);
+    saveState(); renderMainWorkspace();
+}
+
+/* BACKUP JSON & EMAIL */
+function exportBackupJSON() {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const filename = `GaiiC_Backup_${dateStr}.json`;
+    const blob = new Blob([JSON.stringify(appState, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    showToast(`Đã tải file sao lưu ${filename}!`);
+    return filename;
+}
+
+function backupToEmail() {
+    const filename = exportBackupJSON();
+    const dateStr = new Date().toLocaleDateString("vi-VN");
+    const toEmail = encodeURIComponent(appState.company.email || "");
+    const subject = encodeURIComponent(`[Sao lưu GaiiC Studio] Dữ liệu ngày ${dateStr} (${appState.projects.length} công trình)`);
+    const summaryLines = appState.projects.map((p, i) => {
+        const fin = getVersionFinancials(p, p.versions[p.activeVersionIndex] || p.versions[0]);
+        return `${i + 1}. ${p.name} (${p.clientName || "Khách lẻ"}) - Giá trị: ${formatMoney(fin.grandTotal)} đ`;
+    }).join("\n");
+    const body = encodeURIComponent(`Bản sao lưu dữ liệu phần mềm GaiiC Studio ngày ${dateStr}.\n\nDANH SÁCH CÔNG TRÌNH HIỆN TẠI:\n${summaryLines || "(Chưa có công trình)"}\n\n* LƯU Ý: Hãy đính kèm file "${filename}" vừa được tự động tải về máy tính của bạn vào email này trước khi bấm Gửi!`);
+    window.open(`https://mail.google.com/mail/?view=cm&fs=1&to=${toEmail}&su=${subject}&body=${body}`, "_blank");
+}
+
+function importBackupJSON(event) {
+    const file = event.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = e => {
+        try {
+            const parsed = JSON.parse(e.target.result);
+            if (parsed && parsed.projects) {
+                appState = { ...appState, ...parsed };
+                ensureBuiltInQuoteTemplates();
+                saveState(); renderSidebar(); renderMainWorkspace();
+                showToast("Đã khôi phục dữ liệu từ file sao lưu!");
+            } else { showToast("File không đúng định dạng sao lưu GaiiC!", "error"); }
+        } catch (err) { showToast("Lỗi đọc file sao lưu!", "error"); }
+    };
+    reader.readAsText(file, "UTF-8");
+    event.target.value = "";
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadState();
+    renderSidebar();
+    renderMainWorkspace();
+});
+</script>
+
+</body></html>
